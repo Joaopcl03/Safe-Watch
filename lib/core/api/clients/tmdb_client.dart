@@ -34,12 +34,20 @@ class TmdbClient {
         receiveTimeout: const Duration(seconds: 15),
         headers: {
           'Accept': 'application/json',
-          'Authorization': 'Bearer ${ApiConfig.tmdbApiKey}',
         },
       ),
     );
 
     dio.interceptors.addAll([
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          final key = ApiConfig.tmdbApiKey;
+          if (key.isNotEmpty) {
+            options.headers['Authorization'] = 'Bearer $key';
+          }
+          handler.next(options);
+        },
+      ),
       RateLimitInterceptor(),
       LoggingInterceptor(),
     ]);
@@ -104,6 +112,21 @@ class TmdbClient {
         'page': page,
         'language': language,
         'include_adult': false,
+      },
+    );
+    return response.data!;
+  }
+
+  /// Busca uma mídia usando um ID externo (ex: TVDB ID).
+  Future<Map<String, dynamic>> findByTvdbId(
+    int tvdbId, {
+    String language = 'pt-BR',
+  }) async {
+    final response = await _dio.get<Map<String, dynamic>>(
+      '/find/$tvdbId',
+      queryParameters: {
+        'external_source': 'tvdb_id',
+        'language': language,
       },
     );
     return response.data!;

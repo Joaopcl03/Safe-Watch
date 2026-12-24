@@ -33,8 +33,15 @@ class SwBottomNavShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: navigationShell,
+    return PopScope(
+      canPop: navigationShell.currentIndex == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && navigationShell.currentIndex != 0) {
+          navigationShell.goBranch(0);
+        }
+      },
+      child: Scaffold(
+        body: navigationShell,
       bottomNavigationBar: DecoratedBox(
         decoration: const BoxDecoration(
           color: SwSurfaceColors.background,
@@ -63,6 +70,7 @@ class SwBottomNavShell extends StatelessWidget {
             ),
           ),
         ),
+      ),
       ),
     );
   }

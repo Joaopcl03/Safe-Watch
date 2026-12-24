@@ -16,8 +16,20 @@ abstract final class ApiConfig {
   /// URL base para imagens do TMDB.
   static const String tmdbImageBaseUrl = 'https://image.tmdb.org/t/p';
 
+  /// Override opcional da API key do TMDB carregado do armazenamento local.
+  static String? runtimeTmdbApiKey;
+
   /// API key do TMDB (Bearer token).
-  static String get tmdbApiKey => EnvConfig.tmdbApiKey;
+  static String get tmdbApiKey {
+    final override = runtimeTmdbApiKey;
+    if (override != null && override.trim().isNotEmpty) {
+      return override.trim();
+    }
+    return EnvConfig.tmdbApiKey;
+  }
+
+  /// Indica se existe uma chave do TMDB configurada (via env ou runtime).
+  static bool get hasTmdbApiKey => tmdbApiKey.isNotEmpty;
 
   /// Constrói URL completa de poster.
   /// [path] é o posterPath retornado pela API (ex: "/abc123.jpg").

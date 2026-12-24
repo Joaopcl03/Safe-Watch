@@ -1,8 +1,13 @@
-
 import 'package:flutter/widgets.dart';
 import 'package:go_router/go_router.dart';
 import 'package:safe_watch/features/auth/templates/login_template.dart';
+import 'package:safe_watch/features/profile/templates/edit_profile_template.dart';
+import 'package:safe_watch/features/profile/templates/library_grid_template.dart';
+import 'package:safe_watch/features/profile/templates/list_detail_template.dart';
+import 'package:safe_watch/features/profile/templates/lists_template.dart';
 import 'package:safe_watch/features/profile/templates/profile_template.dart';
+import 'package:safe_watch/features/profile/templates/settings_template.dart';
+import 'package:safe_watch/features/profile/templates/stats_template.dart';
 import 'package:safe_watch/features/search/models/media_model.dart';
 import 'package:safe_watch/features/search/templates/media_detail_template.dart';
 import 'package:safe_watch/features/search/templates/search_template.dart';
@@ -12,13 +17,7 @@ import 'package:safe_watch/shared/widgets/sw_bottom_nav_shell.dart';
 // ============================================================================
 // Safe Watch — Rotas do Aplicativo (go_router)
 // ============================================================================
-// Configuração centralizada de rotas com:
-//   - StatefulShellRoute para Bottom Navigation (Séries, Filmes, Explorar, Perfil)
-//   - Rota de detalhe que navega por cima do shell (esconde o bottom nav)
-//   - Rota de login separada (fora do shell)
-// ============================================================================
 
-/// Nomes de rotas centralizados para evitar strings mágicas.
 abstract final class SwRoutes {
   static const String login = '/login';
   static const String series = '/series';
@@ -27,101 +26,138 @@ abstract final class SwRoutes {
   static const String profile = '/profile';
   static const String mediaDetail = '/media-detail';
 
-  /// Alias mantido por compatibilidade: a antiga "Minha Lista" agora é Séries.
+  static const String profileEdit = '/profile/edit';
+  static const String profileStats = '/profile/stats';
+  static const String profileLists = '/profile/lists';
+  static const String profileLibrary = '/profile/library';
+  static const String profileSettings = '/profile/settings';
+
   static const String watchedList = series;
 }
 
-final GlobalKey<NavigatorState> _rootNavigatorKey =
-    GlobalKey<NavigatorState>(debugLabel: 'root');
+GoRouter createAppRouter({String initialLocation = SwRoutes.login}) {
+  final rootNavigatorKey = GlobalKey<NavigatorState>(debugLabel: 'root');
+  return GoRouter(
+    navigatorKey: rootNavigatorKey,
+    initialLocation: initialLocation,
+    debugLogDiagnostics: true,
+    routes: <RouteBase>[
+      GoRoute(
+        path: SwRoutes.login,
+        name: 'login',
+        builder: (context, state) => const LoginTemplate(),
+      ),
+      GoRoute(
+        path: SwRoutes.mediaDetail,
+        name: 'media-detail',
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) {
+          final media = state.extra as MediaModel;
+          return MediaDetailTemplate(media: media);
+        },
+      ),
+      GoRoute(
+        path: SwRoutes.profileEdit,
+        name: 'profile-edit',
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) => const EditProfileTemplate(),
+      ),
+      GoRoute(
+        path: SwRoutes.profileStats,
+        name: 'profile-stats',
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) => const StatsTemplate(),
+      ),
+      GoRoute(
+        path: SwRoutes.profileLists,
+        name: 'profile-lists',
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) => const ListsTemplate(),
+      ),
+      GoRoute(
+        path: '${SwRoutes.profileLists}/:id',
+        name: 'profile-list-detail',
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) =>
+            ListDetailTemplate(listId: state.pathParameters['id'] ?? ''),
+      ),
+      GoRoute(
+        path: SwRoutes.profileLibrary,
+        name: 'profile-library',
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) {
+          final typeParam = state.uri.queryParameters['type'] ?? 'tv';
+          final favParam = state.uri.queryParameters['favorites'] == 'true';
+          return LibraryGridTemplate(
+            mediaType: typeParam == 'movie' ? MediaType.movie : MediaType.tv,
+            favoritesOnly: favParam,
+          );
+        },
+      ),
+      GoRoute(
+        path: SwRoutes.profileSettings,
+        name: 'profile-settings',
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) => const SettingsTemplate(),
+      ),
+      StatefulShellRoute.indexedStack(
+        builder: (context, state, navigationShell) {
+          return SwBottomNavShell(navigationShell: navigationShell);
+        },
+        branches: [
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: SwRoutes.series,
+                name: 'series',
+                builder: (context, state) =>
+                    const WatchedListTemplate(mediaType: MediaType.tv),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: SwRoutes.movies,
+                name: 'movies',
+                builder: (context, state) =>
+                    const WatchedListTemplate(mediaType: MediaType.movie),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: SwRoutes.search,
+                name: 'search',
+                builder: (context, state) => const SearchTemplate(),
+                routes: [
+                  GoRoute(
+                    path: 'detail',
+                    name: 'search-detail',
+                    parentNavigatorKey: rootNavigatorKey,
+                    builder: (context, state) {
+                      final media = state.extra as MediaModel;
+                      return MediaDetailTemplate(media: media);
+                    },
+                  ),
+                ],
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: SwRoutes.profile,
+                name: 'profile',
+                builder: (context, state) => const ProfileTemplate(),
+              ),
+            ],
+          ),
+        ],
+      ),
+    ],
+  );
+}
 
-/// Configuração do [GoRouter] do aplicativo.
-final GoRouter appRouter = GoRouter(
-  navigatorKey: _rootNavigatorKey,
-  initialLocation: SwRoutes.series,
-  debugLogDiagnostics: true,
-  routes: <RouteBase>[
-    // ── Login (fora do shell) ───────────────────────────────────────
-    GoRoute(
-      path: SwRoutes.login,
-      name: 'login',
-      builder: (context, state) => const LoginTemplate(),
-    ),
-
-    // ── Detalhes (por cima do shell) ────────────────────────────────
-    GoRoute(
-      path: SwRoutes.mediaDetail,
-      name: 'media-detail',
-      parentNavigatorKey: _rootNavigatorKey,
-      builder: (context, state) {
-        final media = state.extra as MediaModel;
-        return MediaDetailTemplate(media: media);
-      },
-    ),
-
-    // ── Shell com Bottom Navigation ─────────────────────────────────
-    StatefulShellRoute.indexedStack(
-      builder: (context, state, navigationShell) {
-        return SwBottomNavShell(navigationShell: navigationShell);
-      },
-      branches: [
-        // ── Branch 0: Séries (tela inicial) ───────────────────
-        StatefulShellBranch(
-          routes: [
-            GoRoute(
-              path: SwRoutes.series,
-              name: 'series',
-              builder: (context, state) =>
-                  const WatchedListTemplate(mediaType: MediaType.tv),
-            ),
-          ],
-        ),
-
-        // ── Branch 1: Filmes ──────────────────────────────────
-        StatefulShellBranch(
-          routes: [
-            GoRoute(
-              path: SwRoutes.movies,
-              name: 'movies',
-              builder: (context, state) =>
-                  const WatchedListTemplate(mediaType: MediaType.movie),
-            ),
-          ],
-        ),
-
-        // ── Branch 2: Explorar (busca + feed) ─────────────────
-        StatefulShellBranch(
-          routes: [
-            GoRoute(
-              path: SwRoutes.search,
-              name: 'search',
-              builder: (context, state) => const SearchTemplate(),
-              routes: [
-                // Mantido por compatibilidade com links antigos.
-                GoRoute(
-                  path: 'detail',
-                  name: 'search-detail',
-                  parentNavigatorKey: _rootNavigatorKey,
-                  builder: (context, state) {
-                    final media = state.extra as MediaModel;
-                    return MediaDetailTemplate(media: media);
-                  },
-                ),
-              ],
-            ),
-          ],
-        ),
-
-        // ── Branch 3: Perfil ──────────────────────────────────
-        StatefulShellBranch(
-          routes: [
-            GoRoute(
-              path: SwRoutes.profile,
-              name: 'profile',
-              builder: (context, state) => const ProfileTemplate(),
-            ),
-          ],
-        ),
-      ],
-    ),
-  ],
-);
+final GoRouter appRouter = createAppRouter(initialLocation: SwRoutes.series);

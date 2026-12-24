@@ -12,29 +12,21 @@ import 'package:safe_watch/shared/widgets/sw_media_widgets.dart';
 // ============================================================================
 // Safe Watch — Watched List Template (Séries / Filmes)
 // ============================================================================
-// Tela principal de Séries (tela inicial) e de Filmes, no estilo TV Time:
+// Réplica fiel das telas de Séries e Filmes do TV Time:
 //   - Abas "MINHA LISTA" e "EM BREVE"
-//   - Seções com rótulo cinza ("ASSISTIR A SEGUIR", "NÃO INICIADAS"...)
-//   - Grade de pôsteres 3 colunas com barra de progresso amarela
-//   - Botão amarelo para alternar grade/lista
-//
-// Fluxo de dados:
-//   WatchedListTemplate (esta tela)
-//     → ref.watch(watchedListControllerProvider)
-//       → AsyncValue<List<WatchedItemModel>> (filtrado por mediaType)
-//     → ref.watch(upcomingMediaProvider(mediaType)) → aba "Em breve"
-//     → ref.read(watchedListControllerProvider.notifier).toggleStatus(id)
-//       → WatchedListRepository.updateWatchedItem(...)
+//   - Seções com pílula cinza centralizada e botão amarelo de alternar grade/lista
+//   - Modo Grade (3 colunas com barra amarela)
+//   - Modo Lista (card escuro com thumbnail, badge "SÉRIE >", "T0X | E0Y +N",
+//     botão circular de check rápido em 1 toque)
+//   - Aba "EM BREVE" com agrupamento por data ("ONTEM", "HOJE", "AMANHÃ",
+//     dias da semana, "DEPOIS") e contador no pôster ("1 DIA", "4 DIAS"...)
 // ============================================================================
 
-/// Após quantos dias sem atividade uma série vai para "sem assistir há algum tempo".
 const _staleAfter = Duration(days: 30);
 
-/// Tela de biblioteca do usuário para um [mediaType] (séries ou filmes).
 class WatchedListTemplate extends StatelessWidget {
   const WatchedListTemplate({required this.mediaType, super.key});
 
-  /// Tipo de mídia exibido: [MediaType.tv] (Séries) ou [MediaType.movie] (Filmes).
   final MediaType mediaType;
 
   @override
@@ -73,7 +65,6 @@ class WatchedListTemplate extends StatelessWidget {
 // Aba "Minha Lista"
 // ============================================================================
 
-/// Seção agrupada da lista do usuário.
 class _Section {
   const _Section(this.label, this.items, {this.showProgress = false});
 
@@ -100,20 +91,21 @@ class _MyListTabState extends ConsumerState<_MyListTab>
 
   bool get _isTv => widget.mediaType == MediaType.tv;
 
-  /// Agrupa os itens nas seções exibidas na tela.
   List<_Section> _buildSections(List<WatchedItemModel> all) {
     final items = all.where((i) => i.mediaType == widget.mediaType).toList();
 
     if (!_isTv) {
+      final want = items
+          .where((i) => i.status == WatchedStatus.wantToWatch)
+          .toList()
+        ..sort(_byAddedDesc);
+      final watched = items
+          .where((i) => i.status == WatchedStatus.watched)
+          .toList()
+        ..sort(_byWatchedDesc);
       return [
-        _Section(
-          'Assistir a seguir',
-          items.where((i) => i.status == WatchedStatus.wantToWatch).toList(),
-        ),
-        _Section(
-          'Assistidos',
-          items.where((i) => i.status == WatchedStatus.watched).toList(),
-        ),
+        _Section('Assistir a seguir', want),
+        _Section('Assistidos', watched),
       ].where((s) => s.items.isNotEmpty).toList();
     }
 
@@ -121,28 +113,56 @@ class _MyListTabState extends ConsumerState<_MyListTab>
     final upNext = <WatchedItemModel>[];
     final stale = <WatchedItemModel>[];
     final notStarted = <WatchedItemModel>[];
+    final upToDate = <WatchedItemModel>[];
+    final watchLater = <WatchedItemModel>[];
     final finished = <WatchedItemModel>[];
 
     for (final item in items) {
-      final markedFinished = item.status == WatchedStatus.watched &&
-          (item.isCompleted || !item.hasStarted);
-      if (markedFinished) {
-        finished.add(item);
-      } else if (item.hasStarted) {
-        final last = item.watchedAt;
-        final isStale = last != null && now.difference(last) > _staleAfter;
-        (isStale ? stale : upNext).add(item);
-      } else {
-        notStarted.add(item);
+      switch (item.tvCategory(staleAfter: _staleAfter, now: now)) {
+        case TvSeriesCategory.upNext:
+          upNext.add(item);
+        case TvSeriesCategory.stale:
+          stale.add(item);
+        case TvSeriesCategory.notStarted:
+          notStarted.add(item);
+        case TvSeriesCategory.upToDate:
+          upToDate.add(item);
+        case TvSeriesCategory.watchLater:
+          watchLater.add(item);
+        case TvSeriesCategory.finished:
+          finished.add(item);
+        case TvSeriesCategory.archived:
+          break;
       }
     }
 
+    upNext.sort(_byWatchedDesc);
+    stale.sort(_byWatchedDesc);
+    notStarted.sort(_byAddedDesc);
+    upToDate.sort(_byWatchedDesc);
+    watchLater.sort(_byAddedDesc);
+    finished.sort(_byWatchedDesc);
+
     return [
       _Section('Assistir a seguir', upNext, showProgress: true),
-      _Section('Não iniciadas', notStarted),
       _Section('Sem assistir há algum tempo', stale, showProgress: true),
+      _Section('Não iniciados', notStarted),
+      _Section('Assistir depois', watchLater),
+      _Section('Em dia', upToDate, showProgress: true),
       _Section('Concluídas', finished, showProgress: true),
     ].where((s) => s.items.isNotEmpty).toList();
+  }
+
+  static int _byWatchedDesc(WatchedItemModel a, WatchedItemModel b) {
+    final ad = a.watchedAt ?? a.addedAt ?? DateTime(1970);
+    final bd = b.watchedAt ?? b.addedAt ?? DateTime(1970);
+    return bd.compareTo(ad);
+  }
+
+  static int _byAddedDesc(WatchedItemModel a, WatchedItemModel b) {
+    final ad = a.addedAt ?? a.watchedAt ?? DateTime(1970);
+    final bd = b.addedAt ?? b.watchedAt ?? DateTime(1970);
+    return bd.compareTo(ad);
   }
 
   @override
@@ -187,9 +207,9 @@ class _MyListTabState extends ConsumerState<_MyListTab>
               if (_isGrid)
                 _PosterGrid(section: sections[i])
               else
-                _ItemList(section: sections[i]),
+                _TvTimeItemList(section: sections[i]),
             ],
-            const SliverToBoxAdapter(child: SizedBox(height: SwSpacing.lg)),
+            const SliverToBoxAdapter(child: SizedBox(height: SwSpacing.xl)),
           ],
         );
       },
@@ -197,7 +217,6 @@ class _MyListTabState extends ConsumerState<_MyListTab>
   }
 }
 
-/// Linha de cabeçalho: rótulo cinza centralizado + ação opcional à direita.
 class _SectionHeaderRow extends StatelessWidget {
   const _SectionHeaderRow({required this.label, this.trailing});
 
@@ -209,7 +228,7 @@ class _SectionHeaderRow extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(SwSpacing.sm, 14, SwSpacing.sm, 10),
       child: SizedBox(
-        height: 32,
+        height: 34,
         child: Stack(
           alignment: Alignment.center,
           children: [
@@ -223,7 +242,7 @@ class _SectionHeaderRow extends StatelessWidget {
   }
 }
 
-/// Grade de pôsteres 3 colunas.
+/// Grade de pôsteres 3 colunas (screenshots #01–#05).
 class _PosterGrid extends ConsumerWidget {
   const _PosterGrid({required this.section});
 
@@ -255,11 +274,11 @@ class _PosterGrid extends ConsumerWidget {
               (context, index) {
                 final item = section.items[index];
                 return SwPosterTile(
-                  imageUrl: item.fullPosterUrl,
+                  imageUrl: item.effectivePosterUrl,
                   semanticLabel: item.title,
                   progress: section.showProgress ? item.progressFraction : null,
                   onTap: () => openMediaDetail(context, item.toMedia()),
-                  onLongPress: () => _showItemActions(context, ref, item),
+                  onLongPress: () => showItemOptionsSheet(context, ref, item),
                 );
               },
             ),
@@ -270,187 +289,270 @@ class _PosterGrid extends ConsumerWidget {
   }
 }
 
-/// Lista detalhada (modo alternativo ao de grade).
-class _ItemList extends ConsumerWidget {
-  const _ItemList({required this.section});
+/// Modo Lista estilo TV Time (screenshot #55):
+/// Thumbnail à esquerda, pílula `TÍTULO >`, `T0X | E0Y` + `+N`, e botão circular check.
+class _TvTimeItemList extends ConsumerWidget {
+  const _TvTimeItemList({required this.section});
 
   final _Section section;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return SliverList.separated(
-      itemCount: section.items.length,
-      separatorBuilder: (_, __) => const Divider(height: 1, indent: 88),
-      itemBuilder: (context, index) {
-        final item = section.items[index];
-        final watched = item.status == WatchedStatus.watched;
+    return SliverPadding(
+      padding: const EdgeInsets.symmetric(horizontal: SwSpacing.sm),
+      sliver: SliverList.separated(
+        itemCount: section.items.length,
+        separatorBuilder: (_, __) => const SizedBox(height: 10),
+        itemBuilder: (context, index) {
+          final item = section.items[index];
+          final watched = item.status == WatchedStatus.watched;
+          final (nextS, nextE) = item.nextEpisodeToWatch;
+          final remaining = item.remainingEpisodes > 1
+              ? item.remainingEpisodes - 1
+              : 0;
+          final isPremiere = item.isTvShow && nextE == 1;
 
-        return InkWell(
-          onTap: () => openMediaDetail(context, item.toMedia()),
-          onLongPress: () => _showItemActions(context, ref, item),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: SwSpacing.sm,
-              vertical: SwSpacing.xs,
-            ),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 64,
-                  height: 96,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(3),
-                    child: SwPosterImage(url: item.fullPosterUrl),
-                  ),
-                ),
-                const SizedBox(width: SwSpacing.sm),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        item.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: SwNeutralColors.white,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
+          return Material(
+            color: SwSurfaceColors.cardElevated,
+            borderRadius: BorderRadius.circular(8),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => openMediaDetail(context, item.toMedia()),
+              onLongPress: () => showItemOptionsSheet(context, ref, item),
+              child: Padding(
+                padding: const EdgeInsets.all(10),
+                child: Row(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: SizedBox(
+                        width: 78,
+                        height: 78,
+                        child: SwPosterImage(
+                          url: item.effectiveBackdropUrl.isNotEmpty
+                              ? item.effectiveBackdropUrl
+                              : item.effectivePosterUrl,
+                          fallbackTitle: item.title,
                         ),
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        item.isTvShow
-                            ? item.progressText
-                            : (watched ? 'Assistido' : 'Não assistido'),
-                        style: const TextStyle(
-                          color: SwNeutralColors.gray500,
-                          fontSize: 13,
-                        ),
-                      ),
-                      if (section.showProgress) ...[
-                        const SizedBox(height: 8),
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(2),
-                          child: LinearProgressIndicator(
-                            value: item.progressFraction,
-                            minHeight: 4,
-                            backgroundColor: SwSurfaceColors.progressTrack,
-                            color: SwBrandColors.primary,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          // Outlined show title pill
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              border: Border.all(
+                                color: SwNeutralColors.gray500,
+                                width: 1,
+                              ),
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    item.title.toUpperCase(),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: SwNeutralColors.white,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 0.4,
+                                    ),
+                                  ),
+                                ),
+                                const Icon(
+                                  Icons.chevron_right,
+                                  size: 14,
+                                  color: SwNeutralColors.white,
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
-                      ],
-                    ],
-                  ),
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              Text(
+                                item.isTvShow
+                                    ? item.progressText
+                                    : (item.releaseDate.length >= 4
+                                        ? item.releaseDate.substring(0, 4)
+                                        : 'Filme'),
+                                style: const TextStyle(
+                                  color: SwNeutralColors.white,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              if (item.isTvShow && remaining > 0) ...[
+                                const SizedBox(width: 6),
+                                Text(
+                                  '+$remaining',
+                                  style: const TextStyle(
+                                    color: SwNeutralColors.gray400,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            item.isTvShow
+                                ? (item.hasStarted
+                                    ? '${item.watchedEpisodeCount} episódios vistos'
+                                    : 'Toque para começar')
+                                : (watched ? 'Assistido' : 'Não assistido'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: SwNeutralColors.gray400,
+                              fontSize: 13,
+                            ),
+                          ),
+                          if (item.isTvShow && isPremiere) ...[
+                            const SizedBox(height: 6),
+                            Row(
+                              children: [
+                                _TinyBadge(
+                                  label: 'PREMIERE',
+                                  bg: SwNeutralColors.white,
+                                  fg: SwNeutralColors.black,
+                                ),
+                                const SizedBox(width: 4),
+                                _TinyBadge(
+                                  label: 'NOVO',
+                                  bg: SwBrandColors.primary,
+                                  fg: SwNeutralColors.black,
+                                ),
+                              ],
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    SwEpisodeCheckButton(
+                      watchCount: item.isTvShow
+                          ? (item.isCompleted ? 1 : 0)
+                          : (watched ? (item.watchCount > 0 ? item.watchCount : 1) : 0),
+                      onTap: () {
+                        final notifier =
+                            ref.read(watchedListControllerProvider.notifier);
+                        if (item.isTvShow) {
+                          notifier.markEpisodeWatched(item.id, nextS, nextE);
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                '${item.title} — T${nextS.toString().padLeft(2, '0')}E${nextE.toString().padLeft(2, '0')} marcado como assistido!',
+                              ),
+                              duration: const Duration(seconds: 2),
+                            ),
+                          );
+                        } else {
+                          notifier.toggleStatus(item.id);
+                        }
+                      },
+                      onLongPress: () =>
+                          showItemOptionsSheet(context, ref, item),
+                    ),
+                  ],
                 ),
-                IconButton(
-                  tooltip: watched
-                      ? 'Marcar como não assistido'
-                      : 'Marcar como assistido',
-                  icon: Icon(
-                    watched ? Icons.check_circle : Icons.check_circle_outline,
-                    color: watched
-                        ? SwBrandColors.primary
-                        : SwNeutralColors.gray600,
-                    size: 30,
-                  ),
-                  onPressed: () => ref
-                      .read(watchedListControllerProvider.notifier)
-                      .toggleStatus(item.id),
-                ),
-              ],
+              ),
             ),
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
   }
 }
 
-/// Bottom sheet com ações do item (pressionar e segurar o pôster).
-void _showItemActions(
-  BuildContext context,
-  WidgetRef ref,
-  WatchedItemModel item,
-) {
-  final watched = item.status == WatchedStatus.watched;
-  final notifier = ref.read(watchedListControllerProvider.notifier);
+class _TinyBadge extends StatelessWidget {
+  const _TinyBadge({required this.label, required this.bg, required this.fg});
 
-  showModalBottomSheet<void>(
-    context: context,
-    builder: (sheetContext) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              SwSpacing.md,
-              0,
-              SwSpacing.md,
-              SwSpacing.sm,
-            ),
-            child: Text(
-              item.title,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: SwNeutralColors.white,
-                fontSize: 17,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-          ListTile(
-            leading: const Icon(Icons.info_outline),
-            title: const Text('Ver detalhes'),
-            onTap: () {
-              Navigator.pop(sheetContext);
-              openMediaDetail(context, item.toMedia());
-            },
-          ),
-          ListTile(
-            leading: Icon(
-              watched ? Icons.remove_done : Icons.check_circle_outline,
-              color: SwBrandColors.primary,
-            ),
-            title: Text(
-              watched ? 'Marcar como não assistido' : 'Marcar como assistido',
-            ),
-            onTap: () {
-              Navigator.pop(sheetContext);
-              notifier.toggleStatus(item.id);
-            },
-          ),
-          ListTile(
-            leading: const Icon(Icons.delete_outline, color: SwSupportColors.error),
-            title: const Text('Remover da lista'),
-            onTap: () {
-              Navigator.pop(sheetContext);
-              notifier.removeFromWatched(item.id);
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('"${item.title}" removido da lista')),
-              );
-            },
-          ),
-        ],
+  final String label;
+  final Color bg;
+  final Color fg;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(3),
       ),
-    ),
-  );
+      child: Text(
+        label,
+        style: TextStyle(
+          color: fg,
+          fontSize: 9,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 0.4,
+        ),
+      ),
+    );
+  }
 }
 
 // ============================================================================
-// Aba "Em breve"
+// Aba "Em breve" (screenshots #56–#58)
 // ============================================================================
 
-class _ComingSoonTab extends ConsumerWidget {
+class _ComingSoonTab extends ConsumerStatefulWidget {
   const _ComingSoonTab({required this.mediaType});
 
   final MediaType mediaType;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final provider = upcomingMediaProvider(mediaType);
+  ConsumerState<_ComingSoonTab> createState() => _ComingSoonTabState();
+}
+
+class _ComingSoonTabState extends ConsumerState<_ComingSoonTab>
+    with AutomaticKeepAliveClientMixin {
+  bool _isGrid = true;
+
+  @override
+  bool get wantKeepAlive => true;
+
+  String _groupLabel(DateTime? date, DateTime now) {
+    if (date == null) return 'Depois';
+    final today = DateTime(now.year, now.month, now.day);
+    final d = DateTime(date.year, date.month, date.day);
+    final diff = d.difference(today).inDays;
+    if (diff == -1) return 'Ontem';
+    if (diff == 0) return 'Hoje';
+    if (diff == 1) return 'Amanhã';
+    if (diff > 1 && diff <= 6) {
+      const weekdays = [
+        'Segunda-feira',
+        'Terça-feira',
+        'Quarta-feira',
+        'Quinta-feira',
+        'Sexta-feira',
+        'Sábado',
+        'Domingo',
+      ];
+      return weekdays[d.weekday - 1];
+    }
+    return 'Depois';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final provider = upcomingMediaProvider(widget.mediaType);
     final state = ref.watch(provider);
-    final isTv = mediaType == MediaType.tv;
 
     return state.when(
       loading: () => const Center(child: CircularProgressIndicator()),
@@ -466,33 +568,68 @@ class _ComingSoonTab extends ConsumerWidget {
           );
         }
 
+        final now = DateTime.now();
+        final grouped = <String, List<MediaModel>>{};
+        for (final media in items) {
+          final dt = DateTime.tryParse(media.releaseDate);
+          final label = _groupLabel(dt, now);
+          grouped.putIfAbsent(label, () => []).add(media);
+        }
+        final keys = grouped.keys.toList();
+
         return RefreshIndicator(
           color: SwBrandColors.primary,
           onRefresh: () => ref.refresh(provider.future),
           child: CustomScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
-              SliverToBoxAdapter(
-                child: _SectionHeaderRow(
-                  label: isTv ? 'No ar esta semana' : 'Lançamentos em breve',
-                ),
-              ),
-              SliverPadding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                sliver: SliverGrid(
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 3,
-                    mainAxisSpacing: 12,
-                    crossAxisSpacing: 5,
-                    childAspectRatio: 0.52,
-                  ),
-                  delegate: SliverChildBuilderDelegate(
-                    childCount: items.length,
-                    (context, index) => _UpcomingTile(media: items[index]),
+              for (var i = 0; i < keys.length; i++) ...[
+                SliverToBoxAdapter(
+                  child: _SectionHeaderRow(
+                    label: keys[i],
+                    trailing: i == 0
+                        ? SwGridToggleButton(
+                            isGrid: _isGrid,
+                            onPressed: () =>
+                                setState(() => _isGrid = !_isGrid),
+                          )
+                        : null,
                   ),
                 ),
-              ),
-              const SliverToBoxAdapter(child: SizedBox(height: SwSpacing.lg)),
+                if (_isGrid)
+                  SliverPadding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    sliver: SliverGrid(
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: 3,
+                        mainAxisSpacing: 6,
+                        crossAxisSpacing: 5,
+                        childAspectRatio: 0.66,
+                      ),
+                      delegate: SliverChildBuilderDelegate(
+                        childCount: grouped[keys[i]]!.length,
+                        (context, index) => _UpcomingPosterTile(
+                          media: grouped[keys[i]]![index],
+                          now: now,
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  SliverPadding(
+                    padding: const EdgeInsets.symmetric(horizontal: SwSpacing.sm),
+                    sliver: SliverList.separated(
+                      itemCount: grouped[keys[i]]!.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 10),
+                      itemBuilder: (context, index) => _UpcomingListCard(
+                        media: grouped[keys[i]]![index],
+                        now: now,
+                      ),
+                    ),
+                  ),
+              ],
+              const SliverToBoxAdapter(child: SizedBox(height: SwSpacing.xl)),
             ],
           ),
         );
@@ -501,47 +638,171 @@ class _ComingSoonTab extends ConsumerWidget {
   }
 }
 
-class _UpcomingTile extends StatelessWidget {
-  const _UpcomingTile({required this.media});
+class _UpcomingPosterTile extends StatelessWidget {
+  const _UpcomingPosterTile({required this.media, required this.now});
 
   final MediaModel media;
-
-  String get _dateLabel {
-    final date = DateTime.tryParse(media.releaseDate);
-    if (date == null) return media.releaseYear;
-    final dd = date.day.toString().padLeft(2, '0');
-    final mm = date.month.toString().padLeft(2, '0');
-    return '$dd/$mm/${date.year}';
-  }
+  final DateTime now;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Expanded(
-          child: SwPosterTile(
-            imageUrl: media.fullPosterUrl,
-            semanticLabel: media.title,
-            onTap: () => openMediaDetail(context, media),
+    final dt = DateTime.tryParse(media.releaseDate);
+    int? daysLeft;
+    if (dt != null) {
+      final today = DateTime(now.year, now.month, now.day);
+      final diff = DateTime(dt.year, dt.month, dt.day).difference(today).inDays;
+      if (diff > 0) daysLeft = diff;
+    }
+
+    return SwPosterTile(
+      imageUrl: media.fullPosterUrl,
+      semanticLabel: media.title,
+      onTap: () => openMediaDetail(context, media),
+      overlay: daysLeft != null
+          ? DecoratedBox(
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.center,
+                  end: Alignment.bottomCenter,
+                  colors: [Colors.transparent, Color(0xCC000000)],
+                ),
+              ),
+              child: Align(
+                alignment: Alignment.bottomLeft,
+                child: Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '$daysLeft',
+                        style: const TextStyle(
+                          color: SwNeutralColors.white,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          height: 1,
+                        ),
+                      ),
+                      Text(
+                        daysLeft == 1 ? 'DIA' : 'DIAS',
+                        style: const TextStyle(
+                          color: SwNeutralColors.white,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            )
+          : null,
+    );
+  }
+}
+
+class _UpcomingListCard extends ConsumerWidget {
+  const _UpcomingListCard({required this.media, required this.now});
+
+  final MediaModel media;
+  final DateTime now;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final dt = DateTime.tryParse(media.releaseDate);
+    final aired = dt != null && !dt.isAfter(now);
+    final inList = (ref.watch(watchedListControllerProvider).valueOrNull ?? const [])
+        .any((i) => i.mediaId == media.id && i.mediaType == media.mediaType);
+
+    return Material(
+      color: SwSurfaceColors.cardElevated,
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: () => openMediaDetail(context, media),
+        child: Padding(
+          padding: const EdgeInsets.all(10),
+          child: Row(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: SizedBox(
+                  width: 82,
+                  height: 62,
+                  child: SwPosterImage(
+                    url: media.fullBackdropUrl.isNotEmpty
+                        ? media.fullBackdropUrl
+                        : media.fullPosterUrl,
+                    fallbackTitle: media.title,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      media.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: SwNeutralColors.white,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      media.releaseDate.isNotEmpty
+                          ? media.releaseDate
+                          : media.releaseYear,
+                      style: const TextStyle(
+                        color: SwNeutralColors.gray400,
+                        fontSize: 12,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        const _TinyBadge(
+                          label: 'NOVO',
+                          bg: SwBrandColors.primary,
+                          fg: SwNeutralColors.black,
+                        ),
+                        if (aired) ...[
+                          const SizedBox(width: 4),
+                          const _TinyBadge(
+                            label: 'EXIBIDO',
+                            bg: SwBrandColors.watchedGreen,
+                            fg: SwNeutralColors.white,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              SwEpisodeCheckButton(
+                watchCount: inList ? 1 : 0,
+                onTap: () {
+                  if (!inList) {
+                    ref.read(watchedListControllerProvider.notifier).addToWatched(media);
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text('"${media.title}" adicionado à lista!'),
+                        duration: const Duration(seconds: 2),
+                      ),
+                    );
+                  }
+                },
+              ),
+            ],
           ),
         ),
-        const SizedBox(height: 6),
-        Text(
-          media.title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
-            color: SwNeutralColors.white,
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        Text(
-          _dateLabel,
-          style: const TextStyle(color: SwBrandColors.primary, fontSize: 11),
-        ),
-      ],
+      ),
     );
   }
 }

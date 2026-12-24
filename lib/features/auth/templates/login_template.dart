@@ -3,205 +3,170 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:safe_watch/core/routes/app_route.dart';
 import 'package:safe_watch/core/theme/theme.dart';
-import 'package:safe_watch/core/theme/custom_text_theme.dart';
-import 'package:safe_watch/features/auth/controllers/auth_controller.dart';
-import 'package:safe_watch/features/auth/models/auth_state.dart';
-import 'package:safe_watch/shared/widgets/sw_input_text_form.dart';
+import 'package:safe_watch/features/profile/controllers/google_drive_sync_controller.dart';
 
 // ============================================================================
-// Safe Watch — Login Template
-// ============================================================================
-// Tela de autenticação (login/registro).
-//
-// Fluxo de dados:
-//   LoginTemplate (esta tela)
-//     → ref.read(authControllerProvider.notifier).signIn(...)
-//       → AuthRepository.signInWithEmail(...)
-//         → retorna AuthState
-//     → ref.watch(authControllerProvider) → rebuida UI conforme estado
+// Safe Watch — Tela de Login (estilo TV Time, Google Drive por usuário)
 // ============================================================================
 
-/// Tela de login do Safe Watch.
-///
-/// Usa [ConsumerStatefulWidget] para acessar providers Riverpod
-/// e manter estado local do formulário (controllers de texto).
-class LoginTemplate extends ConsumerStatefulWidget {
+class LoginTemplate extends ConsumerWidget {
   const LoginTemplate({super.key});
 
   @override
-  ConsumerState<LoginTemplate> createState() => _LoginTemplateState();
-}
-
-class _LoginTemplateState extends ConsumerState<LoginTemplate> {
-  final _formKey = GlobalKey<FormState>();
-  final _emailController = TextEditingController();
-  final _passwordController = TextEditingController();
-
-  @override
-  void dispose() {
-    _emailController.dispose();
-    _passwordController.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    // Observa o estado de autenticação via Riverpod.
-    // Quando o estado muda, o widget é reconstruído automaticamente.
-    final authState = ref.watch(authControllerProvider);
-
-    // Listener para navegação após login bem-sucedido.
-    ref.listen<AuthState>(authControllerProvider, (previous, next) {
-      if (next.isAuthenticated) {
-        context.go(SwRoutes.series);
-      }
-      if (next.status == AuthStatus.error && next.errorMessage != null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(next.errorMessage!),
-            backgroundColor: SwSupportColors.error,
-          ),
-        );
-      }
-    });
+  Widget build(BuildContext context, WidgetRef ref) {
+    final drive = ref.watch(googleDriveSyncControllerProvider);
 
     return Scaffold(
+      backgroundColor: SwSurfaceColors.background,
       body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(SwSpacing.lg),
-            child: Form(
-              key: _formKey,
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // ── Logo / Título ────────────────────────────────
-                  Icon(
-                    Icons.movie_filter_outlined,
-                    size: 80,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: SwSpacing.lg),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Spacer(flex: 2),
+              Center(
+                child: Container(
+                  width: 96,
+                  height: 96,
+                  decoration: BoxDecoration(
+                    color: SwBrandColors.primary.withValues(alpha: 0.14),
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: SwBrandColors.primary,
+                      width: 2.5,
+                    ),
+                  ),
+                  child: const Icon(
+                    Icons.live_tv_rounded,
+                    size: 50,
                     color: SwBrandColors.primary,
                   ),
-                  const SizedBox(height: SwSpacing.md),
-                  Text(
-                    'Safe Watch',
-                    textAlign: TextAlign.center,
-                    style: getTextStyle(
-                      context,
-                      typo: SwTypeTypography.h1,
-                      color: SwBrandColors.primary,
-                    ),
-                  ),
-                  const SizedBox(height: SwSpacing.xs),
-                  Text(
-                    'Registre tudo que você assiste',
-                    textAlign: TextAlign.center,
-                    style: getTextStyle(
-                      context,
-                      typo: SwTypeTypography.body,
-                      color: SwNeutralColors.gray600,
-                    ),
-                  ),
-                  const SizedBox(height: SwSpacing.xxl),
-
-                  // ── Campo de Email ───────────────────────────────
-                  SwInputTextForm.primary(
-                    controller: _emailController,
-                    hintText: 'Email',
-                    labelText: 'Email',
-                    prefixIcon: const Icon(
-                      Icons.email_outlined,
-                      color: SwNeutralColors.gray500,
-                    ),
-                    keyboardType: TextInputType.emailAddress,
-                    textInputAction: TextInputAction.next,
-                    validator: (value) {
-                      if (value == null || value.isEmpty) {
-                        return 'Informe seu email';
-                      }
-                      if (!value.contains('@')) {
-                        return 'Email inválido';
-                      }
-                      return null;
-                    },
-                  ),
-                  const SizedBox(height: SwSpacing.md),
-
-                  // ── Campo de Senha ───────────────────────────────
-                  SwInputTextForm.password(
-                    controller: _passwordController,
-                    hintText: 'Senha',
-                    labelText: 'Senha',
-                    textInputAction: TextInputAction.done,
-                    validator: (value) {
-                      if (value == null || value.isEmpty) {
-                        return 'Informe sua senha';
-                      }
-                      if (value.length < 6) {
-                        return 'Senha deve ter ao menos 6 caracteres';
-                      }
-                      return null;
-                    },
-                  ),
-                  const SizedBox(height: SwSpacing.lg),
-
-                  // ── Botão de Login ───────────────────────────────
-                  SizedBox(
-                    height: 48,
-                    child: ElevatedButton(
-                      onPressed: authState.isLoading ? null : _handleLogin,
-                      child: authState.isLoading
-                          ? const SizedBox(
-                              height: 20,
-                              width: 20,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: SwNeutralColors.white,
-                              ),
-                            )
-                          : Text(
-                              'Entrar',
-                              style: getTextStyle(
-                                context,
-                                typo: SwTypeTypography.button,
-                                color: SwNeutralColors.white,
-                              ),
-                            ),
-                    ),
-                  ),
-                  const SizedBox(height: SwSpacing.md),
-
-                  // ── Link para registro ───────────────────────────
-                  TextButton(
-                    onPressed: () {
-                      // TODO: Navegar para tela de registro
-                    },
-                    child: Text(
-                      'Não tem conta? Registre-se',
-                      style: getTextStyle(
-                        context,
-                        typo: SwTypeTypography.body,
-                        color: SwBrandColors.primary,
-                      ),
-                    ),
-                  ),
-                ],
+                ),
               ),
-            ),
+              const SizedBox(height: SwSpacing.lg),
+              const Text(
+                'Safe Watch',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: SwNeutralColors.white,
+                  fontSize: 34,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.5,
+                ),
+              ),
+              const SizedBox(height: SwSpacing.xs),
+              const Text(
+                'Acompanhe suas séries e filmes favoritos.\n'
+                'Seus dados ficam salvos com segurança no seu Google Drive.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: SwNeutralColors.gray400,
+                  fontSize: 15,
+                  height: 1.4,
+                ),
+              ),
+              const Spacer(flex: 2),
+
+              if (drive.errorMessage != null) ...[
+                Container(
+                  margin: const EdgeInsets.only(bottom: SwSpacing.md),
+                  padding: const EdgeInsets.all(SwSpacing.sm),
+                  decoration: BoxDecoration(
+                    color: SwSupportColors.error.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: SwSupportColors.error.withValues(alpha: 0.5),
+                    ),
+                  ),
+                  child: Text(
+                    drive.errorMessage!,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: SwNeutralColors.white,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+              ],
+
+              SizedBox(
+                height: 52,
+                child: ElevatedButton.icon(
+                  onPressed: drive.isSyncing
+                      ? null
+                      : () async {
+                          final ok = await ref
+                              .read(googleDriveSyncControllerProvider.notifier)
+                              .signInFromLoginScreen();
+                          if (ok && context.mounted) {
+                            context.go(SwRoutes.series);
+                          }
+                        },
+                  icon: drive.isSyncing
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.5,
+                            color: SwNeutralColors.black,
+                          ),
+                        )
+                      : const Icon(Icons.login_rounded, size: 22),
+                  label: Text(
+                    drive.isSyncing ? 'CONECTANDO...' : 'ENTRAR COM GOOGLE',
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.5,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: SwSpacing.sm),
+              SizedBox(
+                height: 48,
+                child: OutlinedButton(
+                  onPressed: drive.isSyncing
+                      ? null
+                      : () async {
+                          await ref
+                              .read(googleDriveSyncControllerProvider.notifier)
+                              .continueAsGuest();
+                          if (context.mounted) {
+                            context.go(SwRoutes.series);
+                          }
+                        },
+                  style: OutlinedButton.styleFrom(
+                    side: const BorderSide(color: SwSurfaceColors.cardBorder),
+                  ),
+                  child: const Text(
+                    'CONTINUAR SEM CONTA',
+                    style: TextStyle(
+                      color: SwNeutralColors.gray200,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.4,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: SwSpacing.md),
+              const Text(
+                'Cada usuário tem seu próprio backup privado no Google Drive.\n'
+                'Sem conta, os dados ficam salvos apenas neste aparelho.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: SwNeutralColors.gray600,
+                  fontSize: 11,
+                  height: 1.4,
+                ),
+              ),
+              const SizedBox(height: SwSpacing.lg),
+            ],
           ),
         ),
       ),
     );
-  }
-
-  void _handleLogin() {
-    if (_formKey.currentState?.validate() ?? false) {
-      // Chama o controller para realizar o login.
-      // Fluxo: Template → Controller → Repository → Model
-      ref.read(authControllerProvider.notifier).signIn(
-            email: _emailController.text.trim(),
-            password: _passwordController.text,
-          );
-    }
   }
 }

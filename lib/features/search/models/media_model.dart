@@ -1,5 +1,8 @@
+import 'package:safe_watch/features/search/models/cast_member_model.dart';
 import 'package:safe_watch/features/search/models/season_model.dart';
+import 'package:safe_watch/features/search/models/streaming_source_model.dart';
 import 'package:safe_watch/features/search/models/trakt_ids_model.dart';
+import 'package:safe_watch/features/search/models/video_model.dart';
 
 // ============================================================================
 // Safe Watch — Media Model
@@ -43,6 +46,13 @@ class MediaModel {
     this.status = '',
     this.externalIds,
     this.seasons = const [],
+    this.genres = const [],
+    this.networks = const [],
+    this.runtime = 0,
+    this.cast = const [],
+    this.trailers = const [],
+    this.recommendations = const [],
+    this.tmdbWatchProviders = const [],
   });
 
   /// Cria um [MediaModel] a partir do JSON de busca do TMDB.
@@ -82,6 +92,69 @@ class MediaModel {
             .toList() ??
         const [];
 
+    // Gêneros
+    final genresList = (json['genres'] as List<dynamic>?)
+            ?.map((g) => ((g as Map<String, dynamic>)['name'] ?? '') as String)
+            .where((n) => n.isNotEmpty)
+            .toList() ??
+        <String>[];
+    if (json['original_language'] == 'ja' &&
+        !genresList.contains('Anime') &&
+        ((json['genres'] as List<dynamic>?)
+                ?.any((g) => (g as Map<String, dynamic>)['id'] == 16) ??
+            false)) {
+      genresList.add('Anime');
+    }
+
+    // Emissoras (apenas séries)
+    final networks = (json['networks'] as List<dynamic>?)
+            ?.map((n) => ((n as Map<String, dynamic>)['name'] ?? '') as String)
+            .where((n) => n.isNotEmpty)
+            .toList() ??
+        const <String>[];
+
+    // Duração média
+    int runtime = json['runtime'] as int? ?? 0;
+    if (runtime == 0) {
+      final runtimes = json['episode_run_time'] as List<dynamic>?;
+      if (runtimes != null && runtimes.isNotEmpty) {
+        runtime = runtimes.first as int? ?? 0;
+      }
+    }
+
+    // Elenco (credits.cast)
+    final creditsMap = json['credits'] as Map<String, dynamic>?;
+    final cast = (creditsMap?['cast'] as List<dynamic>?)
+            ?.take(20)
+            .map((c) => CastMemberModel.fromTmdbJson(c as Map<String, dynamic>))
+            .toList() ??
+        const <CastMemberModel>[];
+
+    // Trailers (videos.results)
+    final videosMap = json['videos'] as Map<String, dynamic>?;
+    final trailers = (videosMap?['results'] as List<dynamic>?)
+            ?.map((v) => VideoModel.fromTmdbJson(v as Map<String, dynamic>))
+            .where((v) => v.isYouTube)
+            .toList() ??
+        const <VideoModel>[];
+
+    // Recomendações
+    final recsMap = json['recommendations'] as Map<String, dynamic>?;
+    final recommendations = (recsMap?['results'] as List<dynamic>?)
+            ?.take(15)
+            .map((r) => MediaModel.fromTmdbJson(
+                  r as Map<String, dynamic>,
+                  forceType: type,
+                ))
+            .toList() ??
+        const <MediaModel>[];
+
+    // Watch providers BR (nativo do TMDB)
+    final providersRoot = json['watch/providers'] as Map<String, dynamic>?;
+    final providersResults = providersRoot?['results'] as Map<String, dynamic>?;
+    final brProviders = providersResults?['BR'] as Map<String, dynamic>?;
+    final tmdbProviders = parseTmdbWatchProvidersMap(brProviders, region: 'BR');
+
     return MediaModel(
       id: json['id'] as int,
       title: (json['title'] ?? json['name'] ?? '') as String,
@@ -97,6 +170,13 @@ class MediaModel {
       status: (json['status'] ?? '') as String,
       externalIds: externalIds,
       seasons: seasons,
+      genres: genresList,
+      networks: networks,
+      runtime: runtime,
+      cast: cast,
+      trailers: trailers,
+      recommendations: recommendations,
+      tmdbWatchProviders: tmdbProviders,
     );
   }
 
@@ -151,6 +231,56 @@ class MediaModel {
 
   /// Lista de temporadas (populada nos detalhes).
   final List<SeasonModel> seasons;
+
+  /// Gêneros da mídia.
+  final List<String> genres;
+
+  /// Emissoras (para séries).
+  final List<String> networks;
+
+  /// Duração em minutos (episódio ou filme).
+  final int runtime;
+
+  /// Elenco principal.
+  final List<CastMemberModel> cast;
+
+  /// Trailers / vídeos no YouTube.
+  final List<VideoModel> trailers;
+
+  /// Títulos recomendados / "As pessoas também assistiram".
+  final List<MediaModel> recommendations;
+
+  /// Fontes de streaming retornadas diretamente pelo TMDB (BR).
+  final List<StreamingSourceModel> tmdbWatchProviders;
+
+  /// Converte um mapa regional de `/watch/providers` do TMDB em lista de fontes.
+  static List<StreamingSourceModel> parseTmdbWatchProvidersMap(
+    Map<String, dynamic>? regionMap, {
+    String region = 'BR',
+  }) {
+    if (regionMap == null) return const [];
+    final link = (regionMap['link'] ?? '') as String;
+    final out = <StreamingSourceModel>[];
+    void addGroup(String key, StreamingType type) {
+      final list = regionMap[key] as List<dynamic>?;
+      if (list == null) return;
+      for (final p in list) {
+        out.add(StreamingSourceModel.fromTmdbProviderJson(
+          p as Map<String, dynamic>,
+          type: type,
+          region: region,
+          link: link,
+        ));
+      }
+    }
+
+    addGroup('flatrate', StreamingType.subscription);
+    addGroup('free', StreamingType.free);
+    addGroup('ads', StreamingType.free);
+    addGroup('rent', StreamingType.rent);
+    addGroup('buy', StreamingType.buy);
+    return out;
+  }
 
   /// URL completa do poster na resolução w500.
   String get fullPosterUrl {
@@ -209,6 +339,13 @@ class MediaModel {
     String? status,
     TraktIds? externalIds,
     List<SeasonModel>? seasons,
+    List<String>? genres,
+    List<String>? networks,
+    int? runtime,
+    List<CastMemberModel>? cast,
+    List<VideoModel>? trailers,
+    List<MediaModel>? recommendations,
+    List<StreamingSourceModel>? tmdbWatchProviders,
   }) {
     return MediaModel(
       id: id ?? this.id,
@@ -224,6 +361,13 @@ class MediaModel {
       status: status ?? this.status,
       externalIds: externalIds ?? this.externalIds,
       seasons: seasons ?? this.seasons,
+      genres: genres ?? this.genres,
+      networks: networks ?? this.networks,
+      runtime: runtime ?? this.runtime,
+      cast: cast ?? this.cast,
+      trailers: trailers ?? this.trailers,
+      recommendations: recommendations ?? this.recommendations,
+      tmdbWatchProviders: tmdbWatchProviders ?? this.tmdbWatchProviders,
     );
   }
 

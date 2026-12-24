@@ -36,9 +36,27 @@ class StreamingSourceModel {
     this.webUrl = '',
     this.iosUrl = '',
     this.androidUrl = '',
+    this.logoPath = '',
     this.format,
     this.price,
   });
+
+  /// Cria [StreamingSourceModel] a partir de um provider TMDB (`/watch/providers`).
+  factory StreamingSourceModel.fromTmdbProviderJson(
+    Map<String, dynamic> json, {
+    required StreamingType type,
+    String region = 'BR',
+    String link = '',
+  }) {
+    return StreamingSourceModel(
+      sourceId: json['provider_id'] as int? ?? 0,
+      name: (json['provider_name'] ?? '') as String,
+      type: type,
+      region: region,
+      webUrl: link,
+      logoPath: (json['logo_path'] ?? '') as String,
+    );
+  }
 
   /// Cria [StreamingSourceModel] a partir do JSON do Watchmode.
   ///
@@ -82,6 +100,16 @@ class StreamingSourceModel {
 
   /// Deep link para app Android.
   final String androidUrl;
+
+  /// Caminho do logo (TMDB).
+  final String logoPath;
+
+  /// URL completa do logo do provider TMDB.
+  String get fullLogoUrl {
+    if (logoPath.isEmpty) return '';
+    if (logoPath.startsWith('http')) return logoPath;
+    return 'https://image.tmdb.org/t/p/w92$logoPath';
+  }
 
   /// Formato disponível (ex: "HD", "4K").
   final String? format;

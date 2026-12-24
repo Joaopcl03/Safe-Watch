@@ -81,10 +81,11 @@ class SearchRepository implements SearchRepositoryInterface {
 
   @override
   Future<MediaModel> getTvDetails(int tmdbId) async {
-    // Busca detalhes com external_ids para cross-reference.
+    // Busca detalhes completos com créditos, trailers, recomendações e providers.
     final response = await _tmdbClient.getTvDetails(
       tmdbId,
-      appendToResponse: 'external_ids',
+      appendToResponse:
+          'external_ids,credits,videos,recommendations,watch/providers',
     );
 
     return MediaModel.fromTmdbDetailsJson(response, type: MediaType.tv);
@@ -94,7 +95,8 @@ class SearchRepository implements SearchRepositoryInterface {
   Future<MediaModel> getMovieDetails(int tmdbId) async {
     final response = await _tmdbClient.getMovieDetails(
       tmdbId,
-      appendToResponse: 'external_ids',
+      appendToResponse:
+          'external_ids,credits,videos,recommendations,watch/providers',
     );
 
     return MediaModel.fromTmdbDetailsJson(response, type: MediaType.movie);
@@ -112,37 +114,46 @@ class SearchRepository implements SearchRepositoryInterface {
     MediaType mediaType, {
     String region = 'BR',
   }) async {
-    // Se Watchmode não está configurado, retorna lista vazia.
-    if (_watchmodeClient == null) return [];
+    // 1. Tenta Watchmode se configurado.
+    if (_watchmodeClient != null) {
+      try {
+        final searchType =
+            mediaType == MediaType.tv ? 'tmdb_tv_id' : 'tmdb_movie_id';
+        final searchResult = await _watchmodeClient.searchByTmdbId(
+          tmdbId,
+          type: searchType,
+        );
 
+        final titleResults = searchResult['title_results'] as List<dynamic>?;
+        if (titleResults != null && titleResults.isNotEmpty) {
+          final watchmodeId =
+              (titleResults.first as Map<String, dynamic>)['id'] as int;
+          final sources = await _watchmodeClient.getSourcesForTitle(
+            watchmodeId,
+            regions: region,
+          );
+          if (sources.isNotEmpty) {
+            return sources
+                .map((s) => StreamingSourceModel.fromWatchmodeJson(
+                      s as Map<String, dynamic>,
+                    ))
+                .toList();
+          }
+        }
+      } catch (_) {
+        // Continua para o fallback nativo do TMDB.
+      }
+    }
+
+    // 2. Fallback nativo: TMDB watch/providers (JustWatch).
     try {
-      // 1. Buscar o Watchmode ID usando o TMDB ID.
-      final searchType =
-          mediaType == MediaType.tv ? 'tmdb_tv_id' : 'tmdb_movie_id';
-      final searchResult = await _watchmodeClient.searchByTmdbId(
-        tmdbId,
-        type: searchType,
-      );
-
-      final titleResults = searchResult['title_results'] as List<dynamic>?;
-      if (titleResults == null || titleResults.isEmpty) return [];
-
-      final watchmodeId =
-          (titleResults.first as Map<String, dynamic>)['id'] as int;
-
-      // 2. Buscar fontes de streaming para o título.
-      final sources = await _watchmodeClient.getSourcesForTitle(
-        watchmodeId,
-        regions: region,
-      );
-
-      return sources
-          .map((s) => StreamingSourceModel.fromWatchmodeJson(
-                s as Map<String, dynamic>,
-              ))
-          .toList();
-    } catch (e) {
-      // Fallback: retornar lista vazia se Watchmode falhar.
+      final response = mediaType == MediaType.tv
+          ? await _tmdbClient.getTvWatchProviders(tmdbId)
+          : await _tmdbClient.getMovieWatchProviders(tmdbId);
+      final results = response['results'] as Map<String, dynamic>?;
+      final regionMap = results?[region] as Map<String, dynamic>?;
+      return MediaModel.parseTmdbWatchProvidersMap(regionMap, region: region);
+    } catch (_) {
       return [];
     }
   }

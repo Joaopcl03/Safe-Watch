@@ -1,99 +1,146 @@
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:safe_watch/core/config/env_config.dart';
 import 'package:safe_watch/core/routes/app_route.dart';
 import 'package:safe_watch/core/theme/theme.dart';
-import 'package:safe_watch/features/auth/controllers/auth_controller.dart';
-import 'package:safe_watch/features/auth/models/auth_state.dart';
+import 'package:safe_watch/features/profile/controllers/custom_lists_controller.dart';
+import 'package:safe_watch/features/profile/controllers/google_drive_sync_controller.dart';
+import 'package:safe_watch/features/profile/controllers/user_profile_controller.dart';
+import 'package:safe_watch/features/profile/models/custom_list_model.dart';
+import 'package:safe_watch/features/profile/models/stats_calculator.dart';
+import 'package:safe_watch/features/profile/models/user_profile_model.dart';
 import 'package:safe_watch/features/search/models/media_model.dart';
 import 'package:safe_watch/features/watched_list/controllers/watched_list_controller.dart';
 import 'package:safe_watch/features/watched_list/models/watched_item_model.dart';
 import 'package:safe_watch/shared/widgets/sw_media_widgets.dart';
 
 // ============================================================================
-// Safe Watch — Profile Template
-// ============================================================================
-// Tela de perfil no estilo TV Time:
-//   - Cabeçalho com imagem de fundo, sino amarelo, menu "•••", avatar e EDITAR
-//   - Contadores (séries · filmes · assistidos)
-//   - Estatísticas em cards horizontais (tempo vendo TV, episódios...)
-//   - Listas (colagem de pôsteres com indicador de página)
-//   - Prateleiras de Séries e Filmes
-//   - Menu "•••" com conexão Trakt, configurações e logout
-//
-// Fluxo de dados:
-//   ProfileTemplate (esta tela)
-//     → ref.watch(authControllerProvider) → AuthState
-//     → ref.watch(watchedListControllerProvider) → estatísticas
+// Safe Watch — Profile Template (estilo TV Time, screenshots #07–#12)
 // ============================================================================
 
-/// Estimativas usadas no cálculo de tempo assistido (sem dados reais de duração).
-const _avgEpisodeMinutes = 45;
-const _avgMovieMinutes = 120;
-const _avgEpisodesPerSeason = 10;
-
-/// Tela de perfil do usuário.
 class ProfileTemplate extends ConsumerWidget {
   const ProfileTemplate({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final authState = ref.watch(authControllerProvider);
-    final items = ref.watch(watchedListControllerProvider).valueOrNull ?? const [];
+    final profile =
+        ref.watch(userProfileControllerProvider).valueOrNull ?? const UserProfileModel();
+    final items =
+        ref.watch(watchedListControllerProvider).valueOrNull ?? const [];
+    final customLists =
+        ref.watch(customListsControllerProvider).valueOrNull ?? const [];
 
+    final stats = StatsCalculator.compute(items: items, profile: profile);
     final series = items.where((i) => i.mediaType == MediaType.tv).toList();
     final movies = items.where((i) => i.mediaType == MediaType.movie).toList();
-    final watched = items.where((i) => i.status == WatchedStatus.watched).toList();
-    final wantToWatch = items.where((i) => i.status == WatchedStatus.wantToWatch).toList();
+    final favSeries = series.where((i) => i.isFavorite).toList();
+    final favMovies = movies.where((i) => i.isFavorite).toList();
+
+    final coverUrl = profile.coverUrl.isNotEmpty
+        ? profile.coverUrl
+        : (series.isNotEmpty
+            ? (series.first.effectiveBackdropUrl.isNotEmpty
+                ? series.first.effectiveBackdropUrl
+                : series.first.effectivePosterUrl)
+            : '');
 
     return Scaffold(
       body: ListView(
         padding: EdgeInsets.zero,
         children: [
-          _ProfileHeader(
-            authState: authState,
-            backgroundUrl: items.isNotEmpty ? items.first.fullPosterUrl : '',
-          ),
+          _ProfileHeader(profile: profile, coverUrl: coverUrl),
           _CountersRow(
             counters: [
-              (series.length, series.length == 1 ? 'série' : 'séries'),
-              (movies.length, movies.length == 1 ? 'filme' : 'filmes'),
-              (watched.length, watched.length == 1 ? 'assistido' : 'assistidos'),
+              (profile.followingCount, 'seguindo'),
+              (profile.followersCount, profile.followersCount == 1 ? 'seguidor' : 'seguidores'),
+              (profile.commentsCount, profile.commentsCount == 1 ? 'comentário' : 'comentários'),
             ],
           ),
 
           // ── Estatísticas ─────────────────────────────────────
-          const SwSectionHeader(title: 'Estatísticas'),
-          _StatsCarousel(series: series, movies: movies),
+          SwSectionHeader(
+            title: 'Estatísticas',
+            onTap: () => context.push(SwRoutes.profileStats),
+          ),
+          _StatsCarousel(stats: stats),
 
           // ── Listas ───────────────────────────────────────────
           SwSectionHeader(
             title: 'Listas',
-            onTap: () => context.go(SwRoutes.series),
+            onTap: () => context.push(SwRoutes.profileLists),
           ),
-          _ListsCarousel(
-            lists: [
-              ('Quero assistir', wantToWatch),
-              ('Assistidos', watched),
-            ],
-          ),
+          _ListsCarousel(lists: customLists, allItems: items),
 
           // ── Séries ───────────────────────────────────────────
           SwSectionHeader(
             title: 'Séries',
-            onTap: () => context.go(SwRoutes.series),
+            onTap: () => context.push(
+              '${SwRoutes.profileLibrary}?type=tv&favorites=false',
+            ),
           ),
           _PosterShelf(items: series, emptyMessage: 'Nenhuma série adicionada'),
+
+          // ── Séries favoritas ─────────────────────────────────
+          SwSectionHeader(
+            leading: Container(
+              width: 28,
+              height: 28,
+              decoration: const BoxDecoration(
+                color: SwSupportColors.error,
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(
+                Icons.favorite,
+                color: SwNeutralColors.white,
+                size: 16,
+              ),
+            ),
+            title: 'Séries favoritas',
+            onTap: () => context.push(
+              '${SwRoutes.profileLibrary}?type=tv&favorites=true',
+            ),
+          ),
+          _PosterShelf(
+            items: favSeries,
+            emptyMessage: 'Marque suas séries favoritas pelo menu •••',
+          ),
 
           // ── Filmes ───────────────────────────────────────────
           SwSectionHeader(
             title: 'Filmes',
-            onTap: () => context.go(SwRoutes.movies),
+            onTap: () => context.push(
+              '${SwRoutes.profileLibrary}?type=movie&favorites=false',
+            ),
           ),
           _PosterShelf(items: movies, emptyMessage: 'Nenhum filme adicionado'),
+
+          // ── Filmes favoritos ─────────────────────────────────
+          SwSectionHeader(
+            leading: Container(
+              width: 28,
+              height: 28,
+              decoration: const BoxDecoration(
+                color: SwSupportColors.error,
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(
+                Icons.favorite,
+                color: SwNeutralColors.white,
+                size: 16,
+              ),
+            ),
+            title: 'Filmes favoritos',
+            onTap: () => context.push(
+              '${SwRoutes.profileLibrary}?type=movie&favorites=true',
+            ),
+          ),
+          _PosterShelf(
+            items: favMovies,
+            emptyMessage: 'Marque seus filmes favoritos pelo menu •••',
+          ),
 
           const SizedBox(height: SwSpacing.xl),
           const Center(
@@ -109,31 +156,26 @@ class ProfileTemplate extends ConsumerWidget {
   }
 }
 
-// ============================================================================
-// Cabeçalho
-// ============================================================================
+class _ProfileHeader extends ConsumerWidget {
+  const _ProfileHeader({required this.profile, required this.coverUrl});
 
-class _ProfileHeader extends StatelessWidget {
-  const _ProfileHeader({required this.authState, required this.backgroundUrl});
-
-  final AuthState authState;
-  final String backgroundUrl;
+  final UserProfileModel profile;
+  final String coverUrl;
 
   @override
-  Widget build(BuildContext context) {
-    final name = authState.isAuthenticated ? (authState.userName ?? 'Usuário') : 'Visitante';
+  Widget build(BuildContext context, WidgetRef ref) {
     final topInset = MediaQuery.paddingOf(context).top;
+    final name = profile.displayName.isNotEmpty ? profile.displayName : 'Usuário';
 
     return SizedBox(
       height: 230 + topInset,
       child: Stack(
         fit: StackFit.expand,
         children: [
-          // Fundo: pôster desfocado (ou gradiente se a lista estiver vazia).
-          if (backgroundUrl.isNotEmpty)
+          if (coverUrl.isNotEmpty)
             ImageFiltered(
-              imageFilter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-              child: SwPosterImage(url: backgroundUrl),
+              imageFilter: ImageFilter.blur(sigmaX: 4, sigmaY: 4),
+              child: SwPosterImage(url: coverUrl),
             )
           else
             const DecoratedBox(
@@ -150,12 +192,12 @@ class _ProfileHeader extends StatelessWidget {
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                colors: [Color(0x66000000), Color(0xEE000000)],
+                colors: [Color(0x55000000), Color(0xEE000000)],
               ),
             ),
           ),
 
-          // Barra superior: sino + menu.
+          // Barra superior: sino amarelo + •••
           Positioned(
             top: topInset + SwSpacing.xs,
             left: SwSpacing.sm,
@@ -168,23 +210,32 @@ class _ProfileHeader extends StatelessWidget {
                   child: IconButton(
                     tooltip: 'Notificações',
                     visualDensity: VisualDensity.compact,
-                    icon: const Icon(Icons.notifications_none, color: SwNeutralColors.black),
+                    icon: const Icon(
+                      Icons.notifications_none,
+                      color: SwNeutralColors.black,
+                    ),
                     onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Nenhuma notificação no momento')),
+                      const SnackBar(
+                        content: Text('Nenhuma notificação no momento'),
+                      ),
                     ),
                   ),
                 ),
                 const Spacer(),
                 IconButton(
                   tooltip: 'Mais opções',
-                  icon: const Icon(Icons.more_horiz, color: SwNeutralColors.white, size: 32),
-                  onPressed: () => _showSettingsSheet(context),
+                  icon: const Icon(
+                    Icons.more_horiz,
+                    color: SwNeutralColors.white,
+                    size: 32,
+                  ),
+                  onPressed: () => _showProfileMenuSheet(context, ref, profile),
                 ),
               ],
             ),
           ),
 
-          // Avatar + nome + EDITAR.
+          // Avatar + nome + EDITAR
           Positioned(
             left: SwSpacing.md,
             right: SwSpacing.md,
@@ -200,14 +251,19 @@ class _ProfileHeader extends StatelessWidget {
                   child: CircleAvatar(
                     radius: 36,
                     backgroundColor: SwSurfaceColors.card,
-                    child: Text(
-                      name.isNotEmpty ? name[0].toUpperCase() : '?',
-                      style: const TextStyle(
-                        color: SwBrandColors.primary,
-                        fontSize: 30,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
+                    backgroundImage: profile.avatarUrl.isNotEmpty
+                        ? NetworkImage(profile.avatarUrl)
+                        : null,
+                    child: profile.avatarUrl.isEmpty
+                        ? Text(
+                            name[0].toUpperCase(),
+                            style: const TextStyle(
+                              color: SwBrandColors.primary,
+                              fontSize: 30,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          )
+                        : null,
                   ),
                 ),
                 const SizedBox(width: SwSpacing.md),
@@ -232,9 +288,12 @@ class _ProfileHeader extends StatelessWidget {
                         child: OutlinedButton(
                           style: OutlinedButton.styleFrom(
                             padding: const EdgeInsets.symmetric(horizontal: 16),
-                            side: const BorderSide(color: SwNeutralColors.white, width: 1.5),
+                            side: const BorderSide(
+                              color: SwNeutralColors.white,
+                              width: 1.5,
+                            ),
                           ),
-                          onPressed: () => _showSettingsSheet(context),
+                          onPressed: () => context.push(SwRoutes.profileEdit),
                           child: const Text(
                             'EDITAR',
                             style: TextStyle(
@@ -257,26 +316,21 @@ class _ProfileHeader extends StatelessWidget {
   }
 }
 
-// ============================================================================
-// Contadores
-// ============================================================================
-
 class _CountersRow extends StatelessWidget {
   const _CountersRow({required this.counters});
-
   final List<(int, String)> counters;
 
   @override
   Widget build(BuildContext context) {
     const border = BorderSide(color: SwSurfaceColors.divider);
-
     return Container(
       height: 76,
       decoration: const BoxDecoration(border: Border(top: border, bottom: border)),
       child: Row(
         children: [
           for (var i = 0; i < counters.length; i++) ...[
-            if (i > 0) const VerticalDivider(width: 1, color: SwSurfaceColors.divider),
+            if (i > 0)
+              const VerticalDivider(width: 1, color: SwSurfaceColors.divider),
             Expanded(
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -292,7 +346,10 @@ class _CountersRow extends StatelessWidget {
                   const SizedBox(height: 2),
                   Text(
                     counters[i].$2,
-                    style: const TextStyle(color: SwNeutralColors.gray300, fontSize: 15),
+                    style: const TextStyle(
+                      color: SwNeutralColors.gray300,
+                      fontSize: 14,
+                    ),
                   ),
                 ],
               ),
@@ -304,36 +361,12 @@ class _CountersRow extends StatelessWidget {
   }
 }
 
-// ============================================================================
-// Estatísticas
-// ============================================================================
-
 class _StatsCarousel extends StatelessWidget {
-  const _StatsCarousel({required this.series, required this.movies});
-
-  final List<WatchedItemModel> series;
-  final List<WatchedItemModel> movies;
-
-  /// Estimativa de episódios assistidos com base no progresso salvo.
-  int get _episodesWatched {
-    var total = 0;
-    for (final s in series) {
-      if (s.status == WatchedStatus.watched && s.totalSeasons > 0 && s.isCompleted) {
-        total += s.totalSeasons * _avgEpisodesPerSeason;
-      } else if (s.hasStarted) {
-        final previousSeasons = (s.seasonProgress - 1).clamp(0, 999);
-        total += previousSeasons * _avgEpisodesPerSeason + s.episodeProgress;
-      }
-    }
-    return total;
-  }
-
-  int get _moviesWatched => movies.where((m) => m.status == WatchedStatus.watched).length;
+  const _StatsCarousel({required this.stats});
+  final SafeWatchStats stats;
 
   @override
   Widget build(BuildContext context) {
-    final episodes = _episodesWatched;
-
     return SizedBox(
       height: 120,
       child: ListView(
@@ -343,22 +376,22 @@ class _StatsCarousel extends StatelessWidget {
           _StatCard(
             icon: Icons.tv_outlined,
             title: 'Tempo vendo TV',
-            child: _DurationValue(minutes: episodes * _avgEpisodeMinutes),
+            child: _DurationValue(minutes: stats.tvTotalMinutes),
           ),
           _StatCard(
             icon: Icons.tv_outlined,
             title: 'Episódios assistidos',
-            child: _BigNumber(value: episodes),
+            child: _BigNumber(value: stats.tvEpisodesWatched),
           ),
           _StatCard(
             icon: Icons.movie_creation_outlined,
             title: 'Tempo vendo filmes',
-            child: _DurationValue(minutes: _moviesWatched * _avgMovieMinutes),
+            child: _DurationValue(minutes: stats.movieTotalMinutes),
           ),
           _StatCard(
             icon: Icons.movie_creation_outlined,
             title: 'Filmes assistidos',
-            child: _BigNumber(value: _moviesWatched),
+            child: _BigNumber(value: stats.movieWatchedCount),
           ),
         ],
       ),
@@ -367,7 +400,11 @@ class _StatsCarousel extends StatelessWidget {
 }
 
 class _StatCard extends StatelessWidget {
-  const _StatCard({required this.icon, required this.title, required this.child});
+  const _StatCard({
+    required this.icon,
+    required this.title,
+    required this.child,
+  });
 
   final IconData icon;
   final String title;
@@ -375,36 +412,43 @@ class _StatCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: 236,
-      margin: const EdgeInsets.symmetric(horizontal: 4),
-      decoration: BoxDecoration(
-        border: Border.all(color: SwSurfaceColors.cardBorder),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Column(
-        children: [
-          SizedBox(
-            height: 44,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(icon, color: SwNeutralColors.white, size: 20),
-                const SizedBox(width: 8),
-                Flexible(
-                  child: Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: SwNeutralColors.white, fontSize: 16),
+    return InkWell(
+      borderRadius: BorderRadius.circular(6),
+      onTap: () => context.push(SwRoutes.profileStats),
+      child: Container(
+        width: 236,
+        margin: const EdgeInsets.symmetric(horizontal: 4),
+        decoration: BoxDecoration(
+          border: Border.all(color: SwSurfaceColors.cardBorder),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Column(
+          children: [
+            SizedBox(
+              height: 44,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(icon, color: SwNeutralColors.white, size: 20),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: SwNeutralColors.white,
+                        fontSize: 15,
+                      ),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-          const Divider(height: 1, color: SwSurfaceColors.cardBorder),
-          Expanded(child: Center(child: child)),
-        ],
+            const Divider(height: 1, color: SwSurfaceColors.cardBorder),
+            Expanded(child: Center(child: child)),
+          ],
+        ),
       ),
     );
   }
@@ -412,24 +456,12 @@ class _StatCard extends StatelessWidget {
 
 class _BigNumber extends StatelessWidget {
   const _BigNumber({required this.value});
-
   final int value;
-
-  /// Formata com separador de milhar no padrão brasileiro (8.558).
-  String get _formatted {
-    final digits = value.toString();
-    final buffer = StringBuffer();
-    for (var i = 0; i < digits.length; i++) {
-      if (i > 0 && (digits.length - i) % 3 == 0) buffer.write('.');
-      buffer.write(digits[i]);
-    }
-    return buffer.toString();
-  }
 
   @override
   Widget build(BuildContext context) {
     return Text(
-      _formatted,
+      StatsCalculator.formatNumber(value),
       style: const TextStyle(
         color: SwNeutralColors.white,
         fontSize: 24,
@@ -441,24 +473,17 @@ class _BigNumber extends StatelessWidget {
 
 class _DurationValue extends StatelessWidget {
   const _DurationValue({required this.minutes});
-
   final int minutes;
 
   @override
   Widget build(BuildContext context) {
-    const minutesPerDay = 24 * 60;
-    const minutesPerMonth = 30 * minutesPerDay;
-
-    final months = minutes ~/ minutesPerMonth;
-    final days = (minutes % minutesPerMonth) ~/ minutesPerDay;
-    final hours = (minutes % minutesPerDay) ~/ 60;
-
+    final (months, days, hours) = StatsCalculator.splitDuration(minutes);
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
       children: [
-        _DurationPart(value: months, label: 'MESES'),
-        _DurationPart(value: days, label: 'DIAS'),
-        _DurationPart(value: hours, label: 'HORAS'),
+        _DurationPart(value: months, label: months == 1 ? 'MÊS' : 'MESES'),
+        _DurationPart(value: days, label: days == 1 ? 'DIA' : 'DIAS'),
+        _DurationPart(value: hours, label: hours == 1 ? 'HORA' : 'HORAS'),
       ],
     );
   }
@@ -466,7 +491,6 @@ class _DurationValue extends StatelessWidget {
 
 class _DurationPart extends StatelessWidget {
   const _DurationPart({required this.value, required this.label});
-
   final int value;
   final String label;
 
@@ -497,14 +521,11 @@ class _DurationPart extends StatelessWidget {
   }
 }
 
-// ============================================================================
-// Listas (colagem de pôsteres)
-// ============================================================================
-
 class _ListsCarousel extends StatefulWidget {
-  const _ListsCarousel({required this.lists});
+  const _ListsCarousel({required this.lists, required this.allItems});
 
-  final List<(String, List<WatchedItemModel>)> lists;
+  final List<CustomListModel> lists;
+  final List<WatchedItemModel> allItems;
 
   @override
   State<_ListsCarousel> createState() => _ListsCarouselState();
@@ -522,6 +543,17 @@ class _ListsCarouselState extends State<_ListsCarousel> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.lists.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: SwSpacing.md),
+        child: OutlinedButton.icon(
+          onPressed: () => context.push(SwRoutes.profileLists),
+          icon: const Icon(Icons.add),
+          label: const Text('CRIAR UMA NOVA LISTA'),
+        ),
+      );
+    }
+
     return Column(
       children: [
         SizedBox(
@@ -531,92 +563,106 @@ class _ListsCarouselState extends State<_ListsCarousel> {
             itemCount: widget.lists.length,
             onPageChanged: (page) => setState(() => _page = page),
             itemBuilder: (context, index) {
-              final (title, items) = widget.lists[index];
+              final list = widget.lists[index];
               return Padding(
                 padding: const EdgeInsets.symmetric(horizontal: SwSpacing.md),
-                child: _ListCollage(title: title, items: items),
+                child: _ListCollage(list: list, allItems: widget.allItems),
               );
             },
           ),
         ),
-        const SizedBox(height: SwSpacing.sm),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            for (var i = 0; i < widget.lists.length; i++)
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 200),
-                margin: const EdgeInsets.symmetric(horizontal: 3),
-                width: 7,
-                height: 7,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: i == _page ? SwBrandColors.primary : SwNeutralColors.gray600,
+        if (widget.lists.length > 1) ...[
+          const SizedBox(height: SwSpacing.sm),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              for (var i = 0; i < widget.lists.length; i++)
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  margin: const EdgeInsets.symmetric(horizontal: 3),
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: i == _page
+                        ? SwBrandColors.primary
+                        : SwNeutralColors.gray600,
+                  ),
                 ),
-              ),
-          ],
-        ),
+            ],
+          ),
+        ],
       ],
     );
   }
 }
 
 class _ListCollage extends StatelessWidget {
-  const _ListCollage({required this.title, required this.items});
+  const _ListCollage({required this.list, required this.allItems});
 
-  final String title;
-  final List<WatchedItemModel> items;
+  final CustomListModel list;
+  final List<WatchedItemModel> allItems;
 
   @override
   Widget build(BuildContext context) {
-    final posters = items.where((i) => i.fullPosterUrl.isNotEmpty).take(4).toList();
+    final itemMap = {for (final i in allItems) i.id: i};
+    final posters = <String>[];
+    for (final id in list.itemIds) {
+      final url = itemMap[id]?.effectivePosterUrl ?? '';
+      if (url.isNotEmpty) posters.add(url);
+      if (posters.length == 4) break;
+    }
+    if (posters.isEmpty) {
+      posters.addAll(list.fallbackPosters.take(4));
+    }
 
-    return ClipRRect(
+    return InkWell(
       borderRadius: BorderRadius.circular(6),
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          if (posters.isEmpty)
-            const ColoredBox(color: SwSurfaceColors.card)
-          else
-            Row(
-              children: [
-                for (final p in posters)
-                  Expanded(child: SwPosterImage(url: p.fullPosterUrl)),
-              ],
-            ),
-          const DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [Colors.transparent, Color(0xB3000000)],
+      onTap: () => context.push('${SwRoutes.profileLists}/${list.id}'),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(6),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (posters.isEmpty)
+              const ColoredBox(color: SwSurfaceColors.card)
+            else
+              Row(
+                children: [
+                  for (final p in posters) Expanded(child: SwPosterImage(url: p)),
+                ],
+              ),
+            const DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Colors.transparent, Color(0xCC000000)],
+                ),
               ),
             ),
-          ),
-          Positioned(
-            left: SwSpacing.sm,
-            bottom: SwSpacing.sm,
-            right: SwSpacing.sm,
-            child: Text(
-              '$title (${items.length})',
-              style: const TextStyle(
-                color: SwNeutralColors.white,
-                fontSize: 20,
-                fontWeight: FontWeight.w700,
-                shadows: [Shadow(blurRadius: 6, color: Colors.black)],
+            Positioned(
+              left: SwSpacing.sm,
+              bottom: SwSpacing.sm,
+              right: SwSpacing.sm,
+              child: Text(
+                list.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: SwNeutralColors.white,
+                  fontSize: 20,
+                  fontWeight: FontWeight.w700,
+                  shadows: [Shadow(blurRadius: 6, color: Colors.black)],
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 }
-
-// ============================================================================
-// Prateleiras de pôsteres
-// ============================================================================
 
 class _PosterShelf extends StatelessWidget {
   const _PosterShelf({required this.items, required this.emptyMessage});
@@ -636,19 +682,31 @@ class _PosterShelf extends StatelessWidget {
       );
     }
 
+    // Prioriza itens com pôster real para a vitrine do perfil.
+    final sorted = [...items]..sort((a, b) {
+        final ap = a.effectivePosterUrl.isNotEmpty ? 1 : 0;
+        final bp = b.effectivePosterUrl.isNotEmpty ? 1 : 0;
+        if (ap != bp) return bp.compareTo(ap);
+        final ad = a.watchedAt ?? a.addedAt ?? DateTime(1970);
+        final bd = b.watchedAt ?? b.addedAt ?? DateTime(1970);
+        return bd.compareTo(ad);
+      });
+
+    final display = sorted.take(15).toList();
+
     return SizedBox(
       height: 165,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: SwSpacing.md),
-        itemCount: items.length,
+        itemCount: display.length,
         separatorBuilder: (_, __) => const SizedBox(width: 6),
         itemBuilder: (context, index) {
-          final item = items[index];
+          final item = display[index];
           return SizedBox(
             width: 110,
             child: SwPosterTile(
-              imageUrl: item.fullPosterUrl,
+              imageUrl: item.effectivePosterUrl,
               semanticLabel: item.title,
               borderRadius: 6,
               onTap: () => openMediaDetail(context, item.toMedia()),
@@ -660,80 +718,61 @@ class _PosterShelf extends StatelessWidget {
   }
 }
 
-// ============================================================================
-// Menu "•••" (Trakt, configurações, logout)
-// ============================================================================
-
-void _showSettingsSheet(BuildContext context) {
+/// Menu `•••` do perfil (screenshot #12).
+void _showProfileMenuSheet(
+  BuildContext context,
+  WidgetRef ref,
+  UserProfileModel profile,
+) {
   showModalBottomSheet<void>(
     context: context,
+    useRootNavigator: true,
     isScrollControlled: true,
-    builder: (_) => const _SettingsSheet(),
-  );
-}
-
-class _SettingsSheet extends ConsumerWidget {
-  const _SettingsSheet();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final authState = ref.watch(authControllerProvider);
-    final isAuthenticated = authState.isAuthenticated;
-    final isTraktConfigured = EnvConfig.isTraktConfigured;
-
-    return SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          // ── Trakt ─────────────────────────────────────────────
+    backgroundColor: SwSurfaceColors.cardElevated,
+    showDragHandle: false,
+    builder: (sheetContext) => SafeArea(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.85,
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
           ListTile(
-            leading: Icon(
-              isAuthenticated ? Icons.link : Icons.link_off,
-              color: isAuthenticated ? SwBrandColors.primary : SwNeutralColors.gray500,
-            ),
-            title: const Text('Trakt.tv'),
-            subtitle: Text(
-              isAuthenticated
-                  ? 'Conectado — histórico e watchlist sincronizados'
-                  : 'Conecte para sincronizar histórico e watchlist',
-              style: const TextStyle(color: SwNeutralColors.gray500),
-            ),
-            trailing: isAuthenticated
-                ? null
-                : TextButton(
-                    onPressed: isTraktConfigured
-                        ? () {
-                            Navigator.pop(context);
-                            ref.read(authControllerProvider.notifier).signInWithTrakt();
-                          }
-                        : null,
-                    child: Text(isTraktConfigured ? 'CONECTAR' : 'INDISPONÍVEL'),
-                  ),
+            leading:
+                const Icon(Icons.settings_outlined, color: SwNeutralColors.white),
+            title: const Text('Configurações'),
+            onTap: () {
+              Navigator.pop(sheetContext);
+              context.push(SwRoutes.profileSettings);
+            },
           ),
           const Divider(height: 1),
           ListTile(
-            leading: const Icon(Icons.palette_outlined),
-            title: const Text('Aparência'),
-            subtitle: const Text('Escuro', style: TextStyle(color: SwNeutralColors.gray500)),
-            trailing: const Icon(Icons.chevron_right),
+            leading: const Icon(Icons.ios_share, color: SwNeutralColors.white),
+            title: const Text('Compartilhar'),
             onTap: () {
-              // TODO: Implementar seletor de tema
+              Navigator.pop(sheetContext);
+              Clipboard.setData(
+                ClipboardData(
+                  text: 'Confira meu perfil ${profile.displayName} no Safe Watch!',
+                ),
+              );
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Link do perfil copiado!'),
+                ),
+              );
             },
           ),
+          const Divider(height: 1),
           ListTile(
-            leading: const Icon(Icons.language_outlined),
-            title: const Text('Região de Streaming'),
-            subtitle: const Text('Brasil (BR)', style: TextStyle(color: SwNeutralColors.gray500)),
-            trailing: const Icon(Icons.chevron_right),
+            leading:
+                const Icon(Icons.help_outline, color: SwNeutralColors.white),
+            title: const Text('Central de ajuda'),
             onTap: () {
-              // TODO: Implementar seletor de região
-            },
-          ),
-          ListTile(
-            leading: const Icon(Icons.info_outline),
-            title: const Text('Sobre'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () {
+              Navigator.pop(sheetContext);
               showAboutDialog(
                 context: context,
                 applicationName: 'Safe Watch',
@@ -745,27 +784,60 @@ class _SettingsSheet extends ConsumerWidget {
                 ),
                 children: const [
                   Text(
-                    'Registre tudo que você assiste.\n\n'
-                    'Dados fornecidos por TMDB, Trakt.tv, TheTVDB e Watchmode.',
+                    'Safe Watch — seu tracker pessoal inspirado no TV Time.\n\n'
+                    'Seus dados ficam salvos na pasta privada do seu próprio Google Drive.',
                   ),
                 ],
               );
             },
           ),
-          if (isAuthenticated) ...[
-            const Divider(height: 1),
-            ListTile(
-              leading: const Icon(Icons.logout, color: SwSupportColors.error),
-              title: const Text('Sair', style: TextStyle(color: SwSupportColors.error)),
-              onTap: () {
-                Navigator.pop(context);
-                ref.read(authControllerProvider.notifier).signOut();
-              },
+          const Divider(height: 1),
+          ListTile(
+            leading: const Icon(Icons.logout, color: SwSupportColors.error),
+            title: const Text(
+              'Sair da conta',
+              style: TextStyle(color: SwSupportColors.error),
             ),
-          ],
-          const SizedBox(height: SwSpacing.sm),
-        ],
+            onTap: () async {
+              Navigator.pop(sheetContext);
+              final ok = await showDialog<bool>(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  title: const Text('Sair da conta?'),
+                  content: const Text(
+                    'Seus dados sincronizados continuam salvos no seu Google Drive. '
+                    'Os dados locais deste aparelho serão limpos para evitar misturar contas.',
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx, false),
+                      child: const Text('CANCELAR'),
+                    ),
+                    ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: SwSupportColors.error,
+                        foregroundColor: SwNeutralColors.white,
+                      ),
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: const Text('SAIR'),
+                    ),
+                  ],
+                ),
+              );
+              if (ok == true) {
+                await ref
+                    .read(googleDriveSyncControllerProvider.notifier)
+                    .signOutAndClearLocal();
+                if (context.mounted) {
+                  context.go(SwRoutes.login);
+                }
+              }
+            },
+          ),
+            ],
+          ),
+        ),
       ),
-    );
-  }
+    ),
+  );
 }

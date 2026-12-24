@@ -30,6 +30,8 @@ abstract final class SwBrandColors {
   static const Color primary = Color(0xFFFFD000);
   static const Color primaryLight = Color(0xFFFFE15C);
   static const Color primaryDark = Color(0xFFC9A400);
+  static const Color watchedGreen = Color(0xFF7ED321);
+  static const Color actionBlue = Color(0xFF4A90E2);
   static const Color secondary = Color(0xFF00CEC9);
   static const Color secondaryLight = Color(0xFF81ECEC);
   static const Color secondaryDark = Color(0xFF00B894);
@@ -41,6 +43,7 @@ abstract final class SwBrandColors {
 abstract final class SwSurfaceColors {
   static const Color background = Color(0xFF000000);
   static const Color surface = Color(0xFF0E0E0E);
+  static const Color cardElevated = Color(0xFF141414);
   static const Color card = Color(0xFF1A1A1A);
   static const Color cardBorder = Color(0xFF3A3A3A);
   static const Color divider = Color(0xFF2A2A2A);

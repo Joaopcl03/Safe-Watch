@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -47,18 +49,21 @@ class SearchTemplate extends ConsumerStatefulWidget {
 class _SearchTemplateState extends ConsumerState<SearchTemplate> {
   final _searchController = TextEditingController();
   final _focusNode = FocusNode();
+  Timer? _debounce;
   _ExploreCategory _category = _ExploreCategory.feed;
 
   bool get _isSearching => _searchController.text.trim().isNotEmpty;
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _searchController.dispose();
     _focusNode.dispose();
     super.dispose();
   }
 
   void _clearSearch() {
+    _debounce?.cancel();
     _searchController.clear();
     ref.read(searchMediaControllerProvider.notifier).clearResults();
     _focusNode.unfocus();
@@ -109,8 +114,21 @@ class _SearchTemplateState extends ConsumerState<SearchTemplate> {
                   ref.read(searchMediaControllerProvider.notifier).searchMedia(query);
                 },
                 onChanged: (query) {
-                  if (query.isEmpty) {
+                  _debounce?.cancel();
+                  final trimmed = query.trim();
+                  if (trimmed.isEmpty) {
                     ref.read(searchMediaControllerProvider.notifier).clearResults();
+                  } else {
+                    _debounce = Timer(
+                      const Duration(milliseconds: 400),
+                      () {
+                        if (mounted) {
+                          ref
+                              .read(searchMediaControllerProvider.notifier)
+                              .searchMedia(trimmed);
+                        }
+                      },
+                    );
                   }
                   setState(() {});
                 },

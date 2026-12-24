@@ -46,3 +46,10 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Local dart-define secrets
+.env.local.json
+
+# Personal TV Time backup & built APKs
+backup_pessoal/
+*.apk
