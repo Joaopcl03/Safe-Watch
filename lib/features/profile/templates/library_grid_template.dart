@@ -315,6 +315,13 @@ class _LibraryGridTemplateState extends ConsumerState<LibraryGridTemplate> {
                       childCount: items.length,
                       (context, index) {
                         final item = items[index];
+                        final movieRel = !item.isTvShow &&
+                                item.status != WatchedStatus.watched
+                            ? swEvaluateMovieRelease(
+                                releaseDate: item.releaseDate,
+                                status: item.showStatus,
+                              )
+                            : null;
                         return SwPosterTile(
                           imageUrl: item.effectivePosterUrl,
                           semanticLabel: item.title,
@@ -323,6 +330,12 @@ class _LibraryGridTemplateState extends ConsumerState<LibraryGridTemplate> {
                               : null,
                           progressColor: _isTv && item.hasStarted
                               ? swSeriesProgressColor(item)
+                              : null,
+                          overlay: movieRel?.isUnreleased == true
+                              ? SwPosterCountdownOverlay(
+                                  daysUntil: movieRel!.daysUntil,
+                                  airDate: movieRel.airDate,
+                                )
                               : null,
                           onTap: () => openMediaDetail(context, item.toMedia()),
                           onLongPress: () =>

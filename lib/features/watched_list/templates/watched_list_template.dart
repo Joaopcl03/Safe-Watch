@@ -287,12 +287,25 @@ class _PosterGrid extends ConsumerWidget {
               childCount: section.items.length,
               (context, index) {
                 final item = section.items[index];
+                final movieRel = !item.isTvShow &&
+                        item.status != WatchedStatus.watched
+                    ? swEvaluateMovieRelease(
+                        releaseDate: item.releaseDate,
+                        status: item.showStatus,
+                      )
+                    : null;
                 return SwPosterTile(
                   imageUrl: item.effectivePosterUrl,
                   semanticLabel: item.title,
                   progress: section.showProgress ? item.progressFraction : null,
                   progressColor:
                       section.showProgress ? swSeriesProgressColor(item) : null,
+                  overlay: movieRel?.isUnreleased == true
+                      ? SwPosterCountdownOverlay(
+                          daysUntil: movieRel!.daysUntil,
+                          airDate: movieRel.airDate,
+                        )
+                      : null,
                   onTap: () => openMediaDetail(context, item.toMedia()),
                   onLongPress: () => showItemOptionsSheet(context, ref, item),
                 );
@@ -334,7 +347,15 @@ class _TvTimeItemList extends ConsumerWidget {
                   showStatus: item.showStatus,
                 )
               : null;
+          final movieRelease = !item.isTvShow && !watched
+              ? swEvaluateMovieRelease(
+                  releaseDate: item.releaseDate,
+                  status: item.showStatus,
+                )
+              : null;
           final isUnreleasedShow = unstartedRelease?.isUnreleased ?? false;
+          final isUnreleasedMovie = movieRelease?.isUnreleased ?? false;
+          final isUnreleased = isUnreleasedShow || isUnreleasedMovie;
           final isPremiere =
               item.isTvShow && !item.isCompleted && !isUnreleasedShow && nextE == 1;
 
@@ -412,9 +433,11 @@ class _TvTimeItemList extends ConsumerWidget {
                                     ? (isUnreleasedShow
                                         ? 'Em breve'
                                         : item.progressText)
-                                    : (item.releaseDate.length >= 4
-                                        ? item.releaseDate.substring(0, 4)
-                                        : 'Filme'),
+                                    : (isUnreleasedMovie
+                                        ? _formatPtBrDate(movieRelease?.airDate)
+                                        : (item.releaseDate.length >= 4
+                                            ? item.releaseDate.substring(0, 4)
+                                            : 'Filme')),
                                 style: const TextStyle(
                                   color: SwNeutralColors.white,
                                   fontSize: 16,
@@ -442,7 +465,9 @@ class _TvTimeItemList extends ConsumerWidget {
                                     : (item.hasStarted
                                         ? '${item.watchedEpisodeCount} episódios vistos'
                                         : 'Toque para começar'))
-                                : (watched ? 'Assistido' : 'Não assistido'),
+                                : (isUnreleasedMovie
+                                    ? 'Estreia em breve'
+                                    : (watched ? 'Assistido' : 'Não assistido')),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -472,10 +497,14 @@ class _TvTimeItemList extends ConsumerWidget {
                       ),
                     ),
                     const SizedBox(width: 10),
-                    if (isUnreleasedShow)
+                    if (isUnreleased)
                       SwReleaseCountdownBadge(
-                        daysUntil: unstartedRelease?.daysUntil,
-                        airDate: unstartedRelease?.airDate,
+                        daysUntil: isUnreleasedShow
+                            ? unstartedRelease?.daysUntil
+                            : movieRelease?.daysUntil,
+                        airDate: isUnreleasedShow
+                            ? unstartedRelease?.airDate
+                            : movieRelease?.airDate,
                       )
                     else
                       SwEpisodeCheckButton(
@@ -601,6 +630,74 @@ class _ComingSoonTabState extends ConsumerState<_ComingSoonTab>
         onRetry: () => ref.invalidate(provider),
       ),
       data: (items) {
+        if (widget.mediaType == MediaType.movie) {
+          final libraryItems =
+              ref.watch(watchedListControllerProvider).valueOrNull ?? const [];
+          final suggestions =
+              swFilterAndSortUpcomingMovieSuggestions(items, libraryItems);
+
+          if (suggestions.isEmpty) {
+            return const SwEmptyState(
+              icon: Icons.event_outlined,
+              message: 'Nenhuma sugestão de lançamento futuro por enquanto.',
+            );
+          }
+
+          return RefreshIndicator(
+            color: SwBrandColors.primary,
+            onRefresh: () => ref.refresh(provider.future),
+            child: CustomScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: [
+                SliverToBoxAdapter(
+                  child: _SectionHeaderRow(
+                    label: 'Sugestões em breve',
+                    trailing: SwGridToggleButton(
+                      isGrid: _isGrid,
+                      onPressed: () => setState(() => _isGrid = !_isGrid),
+                    ),
+                  ),
+                ),
+                if (_isGrid)
+                  SliverPadding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    sliver: SliverGrid(
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: 3,
+                        mainAxisSpacing: 6,
+                        crossAxisSpacing: 5,
+                        childAspectRatio: 0.66,
+                      ),
+                      delegate: SliverChildBuilderDelegate(
+                        childCount: suggestions.length,
+                        (context, index) => _UpcomingPosterTile(
+                          media: suggestions[index],
+                          now: DateTime.now(),
+                          showQuickAdd: true,
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  SliverPadding(
+                    padding: const EdgeInsets.symmetric(horizontal: SwSpacing.sm),
+                    sliver: SliverList.separated(
+                      itemCount: suggestions.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 10),
+                      itemBuilder: (context, index) => _UpcomingListCard(
+                        media: suggestions[index],
+                        now: DateTime.now(),
+                        isMovieSuggestion: true,
+                      ),
+                    ),
+                  ),
+                const SliverToBoxAdapter(child: SizedBox(height: SwSpacing.xl)),
+              ],
+            ),
+          );
+        }
+
         if (items.isEmpty) {
           return const SwEmptyState(
             icon: Icons.event_outlined,
@@ -678,80 +775,123 @@ class _ComingSoonTabState extends ConsumerState<_ComingSoonTab>
   }
 }
 
-class _UpcomingPosterTile extends StatelessWidget {
-  const _UpcomingPosterTile({required this.media, required this.now});
+String _formatPtBrDate(String? raw) {
+  if (raw == null || raw.trim().isEmpty) return 'Em breve';
+  final dt = swParseAirDate(raw);
+  if (dt == null) return raw;
+  return '${dt.day.toString().padLeft(2, '0')}/${dt.month.toString().padLeft(2, '0')}/${dt.year}';
+}
+
+class _UpcomingPosterTile extends ConsumerWidget {
+  const _UpcomingPosterTile({
+    required this.media,
+    required this.now,
+    this.showQuickAdd = false,
+  });
 
   final MediaModel media;
   final DateTime now;
+  final bool showQuickAdd;
 
   @override
-  Widget build(BuildContext context) {
-    final dt = DateTime.tryParse(media.releaseDate);
-    int? daysLeft;
-    if (dt != null) {
-      final today = DateTime(now.year, now.month, now.day);
-      final diff = DateTime(dt.year, dt.month, dt.day).difference(today).inDays;
-      if (diff > 0) daysLeft = diff;
-    }
+  Widget build(BuildContext context, WidgetRef ref) {
+    final release = swEvaluateMovieRelease(
+      releaseDate: media.releaseDate,
+      now: now,
+    );
 
-    return SwPosterTile(
+    final tile = SwPosterTile(
       imageUrl: media.fullPosterUrl,
       semanticLabel: media.title,
       onTap: () => openMediaDetail(context, media),
-      overlay: daysLeft != null
-          ? DecoratedBox(
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.center,
-                  end: Alignment.bottomCenter,
-                  colors: [Colors.transparent, Color(0xCC000000)],
-                ),
+      overlay: release.isUnreleased
+          ? SwPosterCountdownOverlay(
+              daysUntil: release.daysUntil,
+              airDate: release.airDate,
+            )
+          : null,
+    );
+
+    if (!showQuickAdd) return tile;
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        tile,
+        Positioned(
+          top: 5,
+          right: 5,
+          child: Semantics(
+            button: true,
+            label: 'Adicionar ${media.title} para assistir',
+            child: Material(
+              color: const Color(0xB8070D14),
+              shape: RoundedRectangleBorder(
+                side: const BorderSide(color: SwBrandColors.primary, width: 1.8),
+                borderRadius: BorderRadius.circular(5),
               ),
-              child: Align(
-                alignment: Alignment.bottomLeft,
-                child: Padding(
-                  padding: const EdgeInsets.all(6),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '$daysLeft',
-                        style: const TextStyle(
-                          color: SwNeutralColors.white,
-                          fontSize: 18,
-                          fontWeight: FontWeight.w800,
-                          height: 1,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(5),
+                onTap: () async {
+                  final messenger = ScaffoldMessenger.of(context);
+                  final notifier =
+                      ref.read(watchedListControllerProvider.notifier);
+                  final added = await notifier.addToWatched(media);
+                  messenger
+                    ..hideCurrentSnackBar()
+                    ..showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          '"${media.title}" adicionado à lista para assistir!',
+                        ),
+                        duration: const Duration(seconds: 3),
+                        action: SnackBarAction(
+                          label: 'DESFAZER',
+                          textColor: SwBrandColors.primary,
+                          onPressed: () =>
+                              notifier.removeFromWatched(added.id),
                         ),
                       ),
-                      Text(
-                        daysLeft == 1 ? 'DIA' : 'DIAS',
-                        style: const TextStyle(
-                          color: SwNeutralColors.white,
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
+                    );
+                },
+                child: const SizedBox(
+                  width: 26,
+                  height: 26,
+                  child: Center(
+                    child: Icon(
+                      Icons.add,
+                      color: SwBrandColors.primary,
+                      size: 17,
+                    ),
                   ),
                 ),
               ),
-            )
-          : null,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
 
 class _UpcomingListCard extends ConsumerWidget {
-  const _UpcomingListCard({required this.media, required this.now});
+  const _UpcomingListCard({
+    required this.media,
+    required this.now,
+    this.isMovieSuggestion = false,
+  });
 
   final MediaModel media;
   final DateTime now;
+  final bool isMovieSuggestion;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final dt = DateTime.tryParse(media.releaseDate);
-    final aired = dt != null && !dt.isAfter(now);
+    final release = swEvaluateMovieRelease(
+      releaseDate: media.releaseDate,
+      now: now,
+    );
+    final aired = !release.isUnreleased;
     final inList = (ref.watch(watchedListControllerProvider).valueOrNull ?? const [])
         .any((i) => i.mediaId == media.id && i.mediaType == media.mediaType);
 
@@ -796,7 +936,7 @@ class _UpcomingListCard extends ConsumerWidget {
                     const SizedBox(height: 2),
                     Text(
                       media.releaseDate.isNotEmpty
-                          ? media.releaseDate
+                          ? _formatPtBrDate(media.releaseDate)
                           : media.releaseYear,
                       style: const TextStyle(
                         color: SwNeutralColors.gray400,
@@ -804,41 +944,97 @@ class _UpcomingListCard extends ConsumerWidget {
                       ),
                     ),
                     const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        const _TinyBadge(
-                          label: 'NOVO',
-                          bg: SwBrandColors.primary,
-                          fg: SwNeutralColors.black,
-                        ),
-                        if (aired) ...[
-                          const SizedBox(width: 4),
+                    if (isMovieSuggestion && release.isUnreleased)
+                      SwReleaseCountdownBadge(
+                        daysUntil: release.daysUntil,
+                        airDate: release.airDate,
+                      )
+                    else
+                      Row(
+                        children: [
                           const _TinyBadge(
-                            label: 'EXIBIDO',
-                            bg: SwBrandColors.watchedGreen,
-                            fg: SwNeutralColors.white,
+                            label: 'NOVO',
+                            bg: SwBrandColors.primary,
+                            fg: SwNeutralColors.black,
                           ),
+                          if (aired) ...[
+                            const SizedBox(width: 4),
+                            const _TinyBadge(
+                              label: 'EXIBIDO',
+                              bg: SwBrandColors.watchedGreen,
+                              fg: SwNeutralColors.white,
+                            ),
+                          ],
                         ],
-                      ],
-                    ),
+                      ),
                   ],
                 ),
               ),
               const SizedBox(width: 8),
-              SwEpisodeCheckButton(
-                watchCount: inList ? 1 : 0,
-                onTap: () {
-                  if (!inList) {
-                    ref.read(watchedListControllerProvider.notifier).addToWatched(media);
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text('"${media.title}" adicionado à lista!'),
-                        duration: const Duration(seconds: 2),
+              if (isMovieSuggestion)
+                Material(
+                  color: const Color(0xB8070D14),
+                  shape: RoundedRectangleBorder(
+                    side: const BorderSide(
+                      color: SwBrandColors.primary,
+                      width: 1.8,
+                    ),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(6),
+                    onTap: () async {
+                      final messenger = ScaffoldMessenger.of(context);
+                      final notifier =
+                          ref.read(watchedListControllerProvider.notifier);
+                      final added = await notifier.addToWatched(media);
+                      messenger
+                        ..hideCurrentSnackBar()
+                        ..showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              '"${media.title}" adicionado à lista para assistir!',
+                            ),
+                            duration: const Duration(seconds: 3),
+                            action: SnackBarAction(
+                              label: 'DESFAZER',
+                              textColor: SwBrandColors.primary,
+                              onPressed: () =>
+                                  notifier.removeFromWatched(added.id),
+                            ),
+                          ),
+                        );
+                    },
+                    child: const SizedBox(
+                      width: 36,
+                      height: 36,
+                      child: Center(
+                        child: Icon(
+                          Icons.add,
+                          color: SwBrandColors.primary,
+                          size: 22,
+                        ),
                       ),
-                    );
-                  }
-                },
-              ),
+                    ),
+                  ),
+                )
+              else
+                SwEpisodeCheckButton(
+                  watchCount: inList ? 1 : 0,
+                  onTap: () {
+                    if (!inList) {
+                      ref
+                          .read(watchedListControllerProvider.notifier)
+                          .addToWatched(media);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('"${media.title}" adicionado à lista!'),
+                          duration: const Duration(seconds: 2),
+                        ),
+                      );
+                    }
+                  },
+                ),
             ],
           ),
         ),

@@ -171,9 +171,19 @@ class SearchRepository implements SearchRepositoryInterface {
 
   @override
   Future<List<MediaModel>> getUpcoming(MediaType mediaType) async {
-    final response = mediaType == MediaType.movie
-        ? await _tmdbClient.getUpcomingMovies()
-        : await _tmdbClient.getOnTheAirTv();
+    if (mediaType == MediaType.movie) {
+      final page1 = await _tmdbClient.getUpcomingMovies(page: 1);
+      final combined = <MediaModel>[
+        ..._parseResults(page1, forceType: MediaType.movie),
+      ];
+      try {
+        final page2 = await _tmdbClient.getUpcomingMovies(page: 2);
+        combined.addAll(_parseResults(page2, forceType: MediaType.movie));
+      } catch (_) {}
+      final seen = <int>{};
+      return combined.where((m) => seen.add(m.id)).toList();
+    }
+    final response = await _tmdbClient.getOnTheAirTv();
     return _parseResults(response, forceType: mediaType);
   }
 

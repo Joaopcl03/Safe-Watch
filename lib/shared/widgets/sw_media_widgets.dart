@@ -344,6 +344,89 @@ class SwReleaseCountdownBadge extends StatelessWidget {
   }
 }
 
+/// Overlay compacto no rodapé do pôster indicando quanto tempo falta para lançar.
+class SwPosterCountdownOverlay extends StatelessWidget {
+  const SwPosterCountdownOverlay({
+    this.daysUntil,
+    this.airDate,
+    super.key,
+  });
+
+  final int? daysUntil;
+  final String? airDate;
+
+  String? _shortDate(String? raw) {
+    if (raw == null) return null;
+    final dt = swParseAirDate(raw);
+    if (dt == null) return null;
+    final dd = dt.day.toString().padLeft(2, '0');
+    final mm = dt.month.toString().padLeft(2, '0');
+    final yy = (dt.year % 100).toString().padLeft(2, '0');
+    return '$dd/$mm/$yy';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final label = swFormatTimeUntilRelease(daysUntil);
+    final shortDate = _shortDate(airDate);
+
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.center,
+          end: Alignment.bottomCenter,
+          colors: [Colors.transparent, Color(0xE6070D14)],
+        ),
+      ),
+      child: Align(
+        alignment: Alignment.bottomLeft,
+        child: Padding(
+          padding: const EdgeInsets.all(6),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.schedule_rounded,
+                    size: 11,
+                    color: SwBrandColors.upToDateAmber,
+                  ),
+                  const SizedBox(width: 3),
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: SwBrandColors.upToDateAmber,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.2,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (shortDate != null)
+                Text(
+                  shortDate,
+                  style: const TextStyle(
+                    color: SwNeutralColors.gray200,
+                    fontSize: 9,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Rótulo cinza arredondado usado como cabeçalho de seção ("ASSISTIR A SEGUIR").
 class SwSectionPill extends StatelessWidget {
   const SwSectionPill({required this.label, super.key});

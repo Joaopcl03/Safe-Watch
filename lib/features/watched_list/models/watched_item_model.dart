@@ -206,6 +206,82 @@ EpisodeReleaseInfo swEvaluateEpisodeRelease({
   return const EpisodeReleaseInfo(isUnreleased: false);
 }
 
+/// Avalia se um filme ainda não foi lançado com base na data e status.
+EpisodeReleaseInfo swEvaluateMovieRelease({
+  String releaseDate = '',
+  String status = '',
+  DateTime? now,
+}) {
+  final refNow = now ?? DateTime.now();
+  final today = DateTime(refNow.year, refNow.month, refNow.day);
+  final day = swParseAirDate(releaseDate);
+  if (day != null) {
+    if (day.isAfter(today)) {
+      return EpisodeReleaseInfo(
+        isUnreleased: true,
+        daysUntil: day.difference(today).inDays,
+        airDate: releaseDate.trim(),
+      );
+    }
+    return EpisodeReleaseInfo(
+      isUnreleased: false,
+      airDate: releaseDate.trim(),
+    );
+  }
+  final lower = status.toLowerCase();
+  if (lower.contains('planned') ||
+      lower.contains('in production') ||
+      lower.contains('post production') ||
+      lower.contains('rumored')) {
+    return const EpisodeReleaseInfo(isUnreleased: true);
+  }
+  return const EpisodeReleaseInfo(isUnreleased: false);
+}
+
+/// Filtra sugestões futuras de filmes que ainda não foram lançados nem estão
+/// na biblioteca do usuário, ordenando do lançamento mais próximo ao mais distante.
+List<MediaModel> swFilterAndSortUpcomingMovieSuggestions(
+  List<MediaModel> candidates,
+  List<WatchedItemModel> libraryItems, {
+  DateTime? now,
+}) {
+  final refNow = now ?? DateTime.now();
+  final today = DateTime(refNow.year, refNow.month, refNow.day);
+  final seenIds = <int>{};
+  final libraryIds = <int>{};
+  final libraryTitles = <String>{};
+
+  for (final item in libraryItems) {
+    if (item.mediaType != MediaType.movie) continue;
+    if (item.mediaId > 0) libraryIds.add(item.mediaId);
+    final t = item.title.trim().toLowerCase();
+    if (t.isNotEmpty) libraryTitles.add(t);
+  }
+
+  final out = <MediaModel>[];
+  for (final m in candidates) {
+    if (m.mediaType != MediaType.movie) continue;
+    if (!seenIds.add(m.id)) continue;
+    final day = swParseAirDate(m.releaseDate);
+    if (day == null || !day.isAfter(today)) continue;
+    final normTitle = m.title.trim().toLowerCase();
+    if (libraryIds.contains(m.id) ||
+        (normTitle.isNotEmpty && libraryTitles.contains(normTitle))) {
+      continue;
+    }
+    out.add(m);
+  }
+
+  out.sort((a, b) {
+    final da = swParseAirDate(a.releaseDate)!;
+    final db = swParseAirDate(b.releaseDate)!;
+    final cmp = da.compareTo(db);
+    if (cmp != 0) return cmp;
+    return a.title.toLowerCase().compareTo(b.title.toLowerCase());
+  });
+  return out;
+}
+
 /// Resultado da resolução do próximo episódio real disponível de uma série.
 class NextEpisodeResolution {
   const NextEpisodeResolution({

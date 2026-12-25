@@ -883,4 +883,134 @@ void main() {
       expect(find.text('Adicionar aos favoritos'), findsOneWidget);
     });
   });
+
+  group('Upcoming movies countdown and pure sorted suggestions', () {
+    test('swEvaluateMovieRelease detects future, released, and TBA planned movies', () {
+      final now = DateTime(2026, 12, 25);
+
+      final future = swEvaluateMovieRelease(releaseDate: '2027-01-08', now: now);
+      expect(future.isUnreleased, isTrue);
+      expect(future.daysUntil, 14);
+      expect(future.airDate, '2027-01-08');
+
+      final past = swEvaluateMovieRelease(releaseDate: '2026-12-01', now: now);
+      expect(past.isUnreleased, isFalse);
+
+      final today = swEvaluateMovieRelease(releaseDate: '2026-12-25', now: now);
+      expect(today.isUnreleased, isFalse);
+
+      final tba = swEvaluateMovieRelease(status: 'Planned', now: now);
+      expect(tba.isUnreleased, isTrue);
+      expect(tba.daysUntil, isNull);
+    });
+
+    test('swFilterAndSortUpcomingMovieSuggestions hides released/added and sorts closest first', () {
+      final now = DateTime(2026, 12, 25);
+      const candidates = [
+        MediaModel(
+          id: 1,
+          title: 'Released Movie',
+          overview: '',
+          posterPath: '',
+          releaseDate: '2026-11-01',
+          mediaType: MediaType.movie,
+          voteAverage: 7.0,
+        ),
+        MediaModel(
+          id: 2,
+          title: 'Far Future Movie',
+          overview: '',
+          posterPath: '',
+          releaseDate: '2027-06-15',
+          mediaType: MediaType.movie,
+          voteAverage: 7.5,
+        ),
+        MediaModel(
+          id: 3,
+          title: 'Already Queued Future',
+          overview: '',
+          posterPath: '',
+          releaseDate: '2027-01-05',
+          mediaType: MediaType.movie,
+          voteAverage: 8.0,
+        ),
+        MediaModel(
+          id: 4,
+          title: 'Closest Movie',
+          overview: '',
+          posterPath: '',
+          releaseDate: '2027-01-10',
+          mediaType: MediaType.movie,
+          voteAverage: 7.8,
+        ),
+        MediaModel(
+          id: 5,
+          title: 'Mid Future Movie',
+          overview: '',
+          posterPath: '',
+          releaseDate: '2027-03-01',
+          mediaType: MediaType.movie,
+          voteAverage: 7.2,
+        ),
+      ];
+      const library = [
+        WatchedItemModel(
+          id: 'watched-3-movie',
+          mediaId: 3,
+          title: 'Already Queued Future',
+          posterPath: '',
+          mediaType: MediaType.movie,
+          status: WatchedStatus.wantToWatch,
+        ),
+      ];
+
+      final result = swFilterAndSortUpcomingMovieSuggestions(
+        candidates,
+        library,
+        now: now,
+      );
+      expect(result.map((m) => m.id).toList(), [4, 5, 2]);
+    });
+
+    testWidgets('unreleased movie detail shows ESTREIA EM countdown instead of MARCAR ASSISTIDO',
+        (tester) async {
+      final prevKey = ApiConfig.runtimeTmdbApiKey;
+      ApiConfig.runtimeTmdbApiKey = '';
+      addTearDown(() => ApiConfig.runtimeTmdbApiKey = prevKey);
+
+      final futureDate = DateTime.now().add(const Duration(days: 10));
+      final iso =
+          '${futureDate.year}-${futureDate.month.toString().padLeft(2, '0')}-${futureDate.day.toString().padLeft(2, '0')}';
+
+      final movie = MediaModel(
+        id: 601,
+        title: 'Future Blockbuster',
+        overview: 'Ainda nos cinemas em breve',
+        posterPath: '',
+        releaseDate: iso,
+        mediaType: MediaType.movie,
+        voteAverage: 0.0,
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          watchedListRepositoryProvider.overrideWithValue(_InMemoryRepo([])),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            home: MediaDetailTemplate(media: movie),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('MARCAR ASSISTIDO'), findsNothing);
+      expect(find.textContaining('ESTREIA EM'), findsOneWidget);
+    });
+  });
 }

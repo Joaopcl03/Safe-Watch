@@ -1818,6 +1818,23 @@ class _MovieDetailScaffold extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final notifier = ref.read(watchedListControllerProvider.notifier);
     final watched = localItem?.status == WatchedStatus.watched;
+    final movieRelease = swEvaluateMovieRelease(
+      releaseDate: media.releaseDate.isNotEmpty
+          ? media.releaseDate
+          : (localItem?.releaseDate ?? ''),
+      status: media.status.isNotEmpty
+          ? media.status
+          : (localItem?.showStatus ?? ''),
+    );
+    final isUnreleasedMovie = !watched && movieRelease.isUnreleased;
+    String? releaseDatePtBr;
+    if (movieRelease.airDate != null) {
+      final dt = swParseAirDate(movieRelease.airDate!);
+      if (dt != null) {
+        releaseDatePtBr =
+            '${dt.day.toString().padLeft(2, '0')}/${dt.month.toString().padLeft(2, '0')}/${dt.year}';
+      }
+    }
 
     final showWatchlistBar =
         localItem == null || localItem!.status == WatchedStatus.wantToWatch;
@@ -1916,28 +1933,73 @@ class _MovieDetailScaffold extends ConsumerWidget {
               child: Row(
                 children: [
                   Expanded(
-                    child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: watched
-                            ? SwBrandColors.watchedGreen
-                            : SwBrandColors.primary,
-                        foregroundColor:
-                            watched ? SwNeutralColors.white : SwNeutralColors.black,
-                      ),
-                      onPressed: () async {
-                        final target =
-                            localItem ?? await notifier.addToWatched(media);
-                        await notifier.toggleStatus(target.id);
-                      },
-                      icon: Icon(watched ? Icons.check : Icons.check_circle_outline),
-                      label: Text(
-                        watched
-                            ? (localItem!.watchCount >= 2
-                                ? 'ASSISTIDO ×${localItem!.watchCount}'
-                                : 'ASSISTIDO')
-                            : 'MARCAR ASSISTIDO',
-                      ),
-                    ),
+                    child: isUnreleasedMovie
+                        ? Container(
+                            height: 44,
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            decoration: BoxDecoration(
+                              color: SwBrandColors.upToDateAmber
+                                  .withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(24),
+                              border: Border.all(
+                                color: SwBrandColors.upToDateAmber
+                                    .withValues(alpha: 0.55),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                const Icon(
+                                  Icons.schedule_rounded,
+                                  color: SwBrandColors.upToDateAmber,
+                                  size: 18,
+                                ),
+                                const SizedBox(width: 8),
+                                Flexible(
+                                  child: Text(
+                                    movieRelease.daysUntil != null
+                                        ? 'ESTREIA EM ${swFormatTimeUntilRelease(movieRelease.daysUntil)}${releaseDatePtBr != null ? ' • $releaseDatePtBr' : ''}'
+                                        : 'ESTREIA EM BREVE',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: SwBrandColors.upToDateAmber,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: 0.3,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          )
+                        : ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: watched
+                                  ? SwBrandColors.watchedGreen
+                                  : SwBrandColors.primary,
+                              foregroundColor: watched
+                                  ? SwNeutralColors.white
+                                  : SwNeutralColors.black,
+                            ),
+                            onPressed: () async {
+                              final target = localItem ??
+                                  await notifier.addToWatched(media);
+                              await notifier.toggleStatus(target.id);
+                            },
+                            icon: Icon(
+                              watched
+                                  ? Icons.check
+                                  : Icons.check_circle_outline,
+                            ),
+                            label: Text(
+                              watched
+                                  ? (localItem!.watchCount >= 2
+                                      ? 'ASSISTIDO ×${localItem!.watchCount}'
+                                      : 'ASSISTIDO')
+                                  : 'MARCAR ASSISTIDO',
+                            ),
+                          ),
                   ),
                   if (watched && localItem != null) ...[
                     const SizedBox(width: 8),
