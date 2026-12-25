@@ -23,13 +23,7 @@ dependencies:
   
   # Input Formatting
   easy_mask: ^2.0.1
-  
-  # Local Database
-  # TODO: Adicionar Isar quando implementar persistência real:
-  #   isar: ^4.0.0-dev.14
-  #   isar_flutter_libs: ^4.0.0-dev.14
-  # Por enquanto o WatchedListRepository usa lista em memória (mock).
-  
+
   # Serialization
   json_annotation: ^4.9.0
   
@@ -54,8 +48,6 @@ dev_dependencies:
   riverpod_generator: ^2.6.3
   json_serializable: ^6.9.4
   freezed: ^3.0.3
-  # TODO: Adicionar quando implementar Isar:
-  #   isar_generator: ^4.0.0-dev.14
   custom_lint: ^0.7.5
   riverpod_lint: ^2.6.3
 

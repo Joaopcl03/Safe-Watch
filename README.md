@@ -15,53 +15,84 @@
 </p>
 
 <p align="center">
-  Tracker pessoal de séries e filmes em Flutter, inspirado no antigo <strong>TV Time</strong>, com sincronização privada por usuário no próprio <strong>Google Drive</strong>.
+  Tracker pessoal de séries e filmes construído com <strong>Flutter</strong>, inspirado no antigo <strong>TV Time</strong>, com sincronização privada por usuário no <strong>Google Drive</strong> e integração em tempo real com o <strong>TMDB</strong>.
+</p>
+
+<p align="center">
+  <a href="https://github.com/Joaopcl03/Safe-Watch/actions/workflows/ci.yml">
+    <img alt="Flutter CI" src="https://github.com/Joaopcl03/Safe-Watch/actions/workflows/ci.yml/badge.svg" />
+  </a>
+  <img alt="Flutter" src="https://img.shields.io/badge/Flutter-3.x-02569B?logo=flutter&logoColor=white" />
+  <img alt="Dart" src="https://img.shields.io/badge/Dart-3.x-0175C2?logo=dart&logoColor=white" />
+  <img alt="Riverpod" src="https://img.shields.io/badge/State-Riverpod-00C2E0" />
+  <img alt="Tests" src="https://img.shields.io/badge/Tests-27%20passing-22C55E" />
+  <a href="LICENSE">
+    <img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-F59E0B" />
+  </a>
 </p>
 
 ---
 
-## Sobre o Safe Watch
+## Contexto e Problema
 
-O **Safe Watch** permite acompanhar episódios de séries e filmes que você assistiu, quer assistir ou está assistindo no momento — tudo integrado à API do **TMDB** (pôsteres, banners, sinopses, elenco, trailers, datas de lançamento e provedores de streaming no Brasil) e sem depender de servidor pago: cada usuário autenticado mantém seu próprio backup privado na pasta oculta `appDataFolder` do seu Google Drive.
+Após mudanças e limitações no antigo **TV Time**, surgiu a necessidade de um aplicativo rápido, limpo, sem custos recorrentes de servidor e em que **cada usuário fosse dono dos próprios dados**.
+
+O **Safe Watch** resolve esse cenário combinando uma interface inspirada no TV Time com:
+- **Catálogo em tempo real via TMDB** (pôsteres, banners, temporadas, episódios, datas de estreia, trailers, elenco e provedores de streaming no Brasil);
+- **Armazenamento pessoal gratuito** na pasta oculta `appDataFolder` do Google Drive de cada usuário (com modo visitante offline-first como alternativa);
+- **Regras reais de tracking**, evitando episódios fantasmas, marcações acidentais de lançamentos futuros e perda de contagens de rewatch.
+
+---
+
+## Arquitetura e Decisões de Engenharia
+
+O projeto segue uma arquitetura **feature-first em camadas** (*UI / Templates → Controllers Riverpod → Repositories → Fontes de Dados*), mantendo baixo acoplamento e alta testabilidade:
+
+```mermaid
+flowchart LR
+  UI["Templates / Widgets"] --> CTRL["Controllers (Riverpod)"]
+  CTRL --> REPO["Repositories"]
+  REPO --> TMDB["TMDB API v3/v4 (Dio)"]
+  REPO --> LOCAL["SharedPreferences (JSON Local)"]
+  CTRL --> SYNC["GoogleDriveSyncController"]
+  SYNC --> DRIVE["Google Drive appDataFolder"]
+```
+
+Principais decisões técnicas:
+- **Persistência privada sem backend pago:** cada conta Google sincroniza automaticamente (`debounce` de 3s) um backup JSON (`safewatch_backup.json`) dentro do próprio `appDataFolder`, com resolução de conflito por timestamp **UTC** e limpeza local ao sair da conta (*logout*).
+- **Motor real de episódios e lançamentos:** cruza temporadas, `airDate`, `last_episode_to_air`, `next_episode_to_air` e `status` do TMDB para avançar corretamente entre temporadas (ex.: `T01E12 → T02E01`), exibir contagem regressiva para lançamentos futuros e evitar marcações inválidas.
+- **Cliente HTTP resiliente:** `Dio` com interceptor dinâmico para Bearer Token do TMDB (injetado via `--dart-define-from-file` ou configurado em *runtime* dentro do app) — nenhuma credencial ou dado pessoal é versionado no repositório.
+- **Qualidade contínua:** **27 testes unitários e de widget** executados automaticamente via **GitHub Actions** (`flutter analyze` + `flutter test`).
+
+---
 
 ## Funcionalidades
 
 ### Séries e Filmes
-- Abas **MINHA LISTA** e **EM BREVE**, com alternância entre **modo Grade** (3 colunas) e **modo Lista** (com check rápido em 1 toque).
-- Filmes ainda não lançados exibem **contagem regressiva** (`1 DIA`, `14 DIAS`, `2 MESES`, `1 ANO`, `EM BREVE`) na grade, na lista, na biblioteca e nos detalhes (`ESTREIA EM ...`).
-- Em **Filmes → Em breve**, exibe sugestões puras de lançamentos futuros (filtrando filmes já lançados ou já na sua lista), ordenadas do mais próximo ao mais distante, com botão rápido **`+`**.
+- Abas **MINHA LISTA** e **EM BREVE**, com alternância entre **Grade** (3 colunas) e **Lista** (check rápido em 1 toque).
 - Seções organizadas automaticamente: *Assistir a seguir*, *Sem assistir há algum tempo*, *Não iniciados*, *Assistir depois*, *Em dia* e *Concluídas*.
 - **Barras de progresso coloridas por estado:**
   - **Ciano (`#00C2E0`)** — assistindo (em andamento)
   - **Âmbar (`#F59E0B`)** — assistida, mas continua (*Em dia / Continua...*)
   - **Verde (`#22C55E`)** — assistida e finalizada (*Concluída / Cancelada*)
-- Menu de opções ao segurar um pôster ou tocar em `•••`: personalizar pôster/banner, favoritar, adicionar à lista, assistir depois, *Interromper / arquivar / dropar*, remover e compartilhar.
+- **Contagem regressiva em filmes futuros:** exibe quanto tempo falta para lançar (`1 DIA`, `14 DIAS`, `2 MESES`, `1 ANO`, `EM BREVE`) na grade, lista, biblioteca, listas personalizadas e nos detalhes (`ESTREIA EM ...`).
+- **Filmes → Em breve:** sugestões puras de lançamentos futuros (filtrando já lançados e já adicionados), ordenadas do mais próximo ao mais distante, com botão rápido **`+`**.
 
-### Episódios e Lançamentos
-- Cálculo real do próximo episódio com base nas temporadas e datas de exibição (`airDate`, `last_episode_to_air` e `next_episode_to_air`) do TMDB — sem episódios fantasmas.
-- Banner contextual ao finalizar todos os episódios disponíveis: **`Continua...`** (com data prevista do próximo episódio quando disponível) ou **`Tudo assistido`**.
-- Séries e episódios ainda não lançados exibem **contagem regressiva** (`HOJE`, `1 DIA`, `14 DIAS`, `2 MESES`, `1 ANO`, `EM BREVE`) no lugar do botão de confirmar.
-- Diálogo **"Marcar todos acima?"** ao marcar um episódio mais abaixo (preservando contagens de rewatch já salvas, como `×2`, `×3`).
-- *"Marcar tudo como assistido"* e *"Marcar temporada"* ignoram episódios que ainda não estrearam.
+### Episódios e Detalhes
+- Banner contextual ao concluir todos os episódios disponíveis: **`Continua...`** (com data prevista quando disponível) ou **`Tudo assistido`**.
+- Episódios e temporadas ainda não lançados mostram **contagem regressiva** no lugar do botão de confirmar e são ignorados em *"Marcar tudo como assistido"* / *"Marcar todos acima?"*.
+- Diálogo **"Marcar todos acima?"** preservando contagens de rewatch já registradas (`×2`, `×3`…).
+- Barra fixa inferior inteligente: **`ADICIONAR À LISTA PARA ASSISTIR`** ↔ **`REMOVER DA LISTA`** (quando está apenas na fila *Assistir a seguir*).
+- Seção **"As pessoas também assistiram"** oculta títulos já assistidos/adicionados e traz um botão compacto **`+`** no canto superior direito.
+- Opção de **favorito** liberada para filmes apenas após marcá-los como assistidos.
 
-### Explorar, Busca e Recomendações
-- Feed de tendências, prateleiras *Descobrir* e busca com debounce integrada ao TMDB.
-- Botão **`+` / `✓`** no *Explorar* com remoção rápida ao tocar novamente no `✓` (com opção *DESFAZER* ou confirmação se já houver progresso).
-- Barra fixa inferior nos detalhes para **`ADICIONAR À LISTA PARA ASSISTIR`** ou **`REMOVER DA LISTA`** (quando o título está apenas na fila *Assistir a seguir*).
-- Seção **"As pessoas também assistiram"** oculta títulos já assistidos/adicionados e traz um botão compacto **`+`** no canto superior direito de cada card.
-- Opção de **favorito** disponível para filmes apenas após marcá-los como assistidos.
+### Explorar, Perfil e Sincronização
+- Tendências, prateleiras *Descobrir* e busca com *debounce* via TMDB; tocar novamente no **`✓`** no *Explorar* remove o item (com `DESFAZER` ou confirmação se houver progresso).
+- **Perfil, Estatísticas e Listas personalizadas** com colagem de pôsteres, tempo assistido, rankings e filtros de biblioteca (em *Filmes favoritos*, exibe apenas ordenação).
+- **Google Sign-In + `drive.appdata`** com auto-sync, modo visitante local e exportação/importação manual de backup JSON.
+- Navegação Android ajustada via `PopScope`: o botão *Voltar* em *Filmes*, *Explorar* ou *Perfil* retorna para *Séries* (quando não está em uma sub-tela).
 
-### Perfil, Estatísticas e Listas
-- Estatísticas de tempo assistido, episódios vistos, filmes vistos e rankings.
-- Listas personalizadas com colagem de pôsteres e adição/remoção rápida.
-- Biblioteca filtrável por ordenação e progresso (em **Filmes favoritos**, exibe apenas ordenação).
-- Exportação e importação manual de **backup JSON** em *Configurações*.
-
-### Sincronização no Google Drive e Privacidade
-- **Login com Google** com auto-sync bidirecional via `drive.appdata` (`safewatch_backup.json` privado por usuário).
-- **Modo visitante** (*Continuar sem conta*), salvando os dados apenas localmente no aparelho.
-- Botão **Sair da conta** limpa os dados locais para evitar mistura entre contas no mesmo aparelho.
-- Navegação Android intuitiva: o botão *Voltar* em *Filmes*, *Explorar* ou *Perfil* retorna para *Séries* (quando não está em uma sub-tela).
+---
 
 ## Paleta de Cores
 
@@ -73,34 +104,43 @@ O **Safe Watch** permite acompanhar episódios de séries e filmes que você ass
 | Em dia / Continua... / Em breve | Âmbar | `#F59E0B` |
 | Concluída / Assistida | Verde | `#22C55E` |
 
+---
+
 ## Tecnologias
 
-- **Flutter** & **Dart** (SDK `^3.8.0`)
-- **Riverpod** (`flutter_riverpod`) para gerenciamento de estado
-- **GoRouter** (`go_router`) para navegação declarativa
-- **Dio** (`dio`) para requisições HTTP
-- **SharedPreferences** (`shared_preferences`) para persistência local
-- **Google Sign-In** (`google_sign_in`) + Google Drive API (`drive.appdata`)
-- **URL Launcher** (`url_launcher`) para trailers e links externos
+- **Flutter** & **Dart 3** (`sdk: ^3.8.0`)
+- **Riverpod** (`flutter_riverpod`) — gerenciamento de estado
+- **GoRouter** (`go_router`) — roteamento declarativo
+- **Dio** (`dio`) — cliente HTTP e interceptors
+- **SharedPreferences** (`shared_preferences`) — persistência local
+- **Google Sign-In** (`google_sign_in`) + **Google Drive API** (`drive.appdata`)
+- **URL Launcher** (`url_launcher`) — trailers e links externos
+- **GitHub Actions** — CI (`flutter analyze` + `flutter test`)
+
+---
 
 ## Estrutura do Projeto
 
 ```text
+.github/
+  workflows/ci.yml         # Pipeline CI (analyze + test)
 assets/
   images/                  # Ícone e wordmark oficiais (variantes claro/escuro)
 lib/
   core/                    # API clients (TMDB/Trakt/TVDB/Watchmode), rotas, tema, sync Drive
   features/
-    auth/                  # Tela de login (Google / visitante)
+    auth/                  # Login (Google / visitante)
     profile/               # Perfil, edição, estatísticas, listas, biblioteca e configurações
     search/                # Explorar, busca e tela de detalhes de séries/filmes
-    watched_list/          # Listas de séries/filmes, modelo de progresso e resolução de episódios
+    watched_list/          # Séries/filmes, progresso e motor de resolução de episódios
   shared/
     widgets/               # Bottom nav, pôsteres, check, countdown e componentes de marca
-test/                      # Testes unitários e de widget
+test/                      # 27 testes unitários e de widget
 tool/
   import_tvtime_gdpr.dart  # Utilitário opcional para importar backup GDPR do TV Time
 ```
+
+---
 
 ## Como Executar Localmente
 
@@ -112,7 +152,7 @@ flutter pub get
 
 ### 2. Configurar a chave da API do TMDB
 
-Crie um arquivo `.env.local.json` na raiz do projeto (ele já está no `.gitignore`):
+Copie o arquivo de exemplo `.env.local.json.example` para `.env.local.json` (ignorado pelo Git) e informe seu token v4 do TMDB:
 
 ```json
 {
@@ -120,17 +160,15 @@ Crie um arquivo `.env.local.json` na raiz do projeto (ele já está no `.gitigno
 }
 ```
 
-> Você também pode informar/atualizar o token diretamente dentro do app em **Perfil → `•••` → Configurações → Chave API do TMDB**.
+> Também é possível configurar ou atualizar o token dentro do app em **Perfil → `•••` → Configurações → Chave API do TMDB**.
 
 ### 3. Executar ou gerar APK
 
-No Windows, prefira `--dart-define-from-file` para garantir que o token seja repassado corretamente ao build:
+No Windows, utilize `--dart-define-from-file` para garantir a injeção correta da variável no build:
 
 ```bash
 flutter run --dart-define-from-file=.env.local.json
 ```
-
-Para gerar um APK debug para testes em Android:
 
 ```bash
 flutter build apk --debug --dart-define-from-file=.env.local.json
@@ -138,10 +176,12 @@ flutter build apk --debug --dart-define-from-file=.env.local.json
 
 ### 4. Sincronização com Google Drive (opcional)
 
-Para habilitar o login com Google e backup na pasta privada `appDataFolder` no seu próprio projeto do Google Cloud (sem custos):
+Para habilitar o backup privado (`appDataFolder`) no seu próprio projeto do Google Cloud (sem custos):
 1. Ative a **Google Drive API**.
 2. Em **Google Auth Platform**, adicione o escopo `https://www.googleapis.com/auth/drive.appdata` e cadastre os e-mails em *Usuários de teste* (enquanto o app estiver em modo *Teste*).
-3. Crie um cliente OAuth **Android** com o pacote `com.safewatch.safe_watch` e o **SHA-1** da sua keystore de build.
+3. Crie um cliente OAuth **Android** com pacote `com.safewatch.safe_watch` e o **SHA-1** da sua keystore.
+
+---
 
 ## Testes e Análise Estática
 
@@ -150,14 +190,20 @@ flutter analyze
 flutter test
 ```
 
-A suíte atual conta com **27 testes** unitários e de widget cobrindo persistência, cálculo de estatísticas, marcação em lote, resolução de episódios/lançamentos, filmes futuros ordenados, cores de progresso, filtros de favoritos, recomendações, barra fixa de adicionar/remover e navegação.
+A suíte conta com **27 testes** unitários e de widget cobrindo persistência, cálculo de estatísticas, marcação em lote, resolução de episódios e lançamentos, filmes futuros ordenados, cores de progresso, filtros de favoritos, recomendações, barra fixa adicionar/remover e navegação.
+
+---
 
 ## Importação Opcional do TV Time (GDPR)
-
-Se você possui a exportação GDPR do antigo TV Time extraída em uma pasta local, pode gerar um JSON compatível com o backup do Safe Watch:
 
 ```bash
 dart run tool/import_tvtime_gdpr.dart <pasta_gdpr_extraida> [arquivo_saida.json]
 ```
 
-*(O script lê `TMDB_API_KEY` de `.env.local.json` para enriquecer pôsteres, temporadas e metadados.)*
+*(Lê `TMDB_API_KEY` de `.env.local.json` para enriquecer pôsteres, temporadas e metadados.)*
+
+---
+
+## Licença
+
+Distribuído sob a licença **MIT**. Veja o arquivo [LICENSE](LICENSE) para mais detalhes.
