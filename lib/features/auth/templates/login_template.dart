@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:safe_watch/core/routes/app_route.dart';
 import 'package:safe_watch/core/theme/theme.dart';
 import 'package:safe_watch/features/profile/controllers/google_drive_sync_controller.dart';
+import 'package:safe_watch/shared/widgets/sw_brand_widgets.dart';
 
 // ============================================================================
 // Safe Watch — Tela de Login (estilo TV Time, Google Drive por usuário)
@@ -25,35 +26,12 @@ class LoginTemplate extends ConsumerWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const Spacer(flex: 2),
-              Center(
-                child: Container(
-                  width: 96,
-                  height: 96,
-                  decoration: BoxDecoration(
-                    color: SwBrandColors.primary.withValues(alpha: 0.14),
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: SwBrandColors.primary,
-                      width: 2.5,
-                    ),
-                  ),
-                  child: const Icon(
-                    Icons.live_tv_rounded,
-                    size: 50,
-                    color: SwBrandColors.primary,
-                  ),
-                ),
+              const Center(
+                child: SwBrandIcon(size: 108),
               ),
-              const SizedBox(height: SwSpacing.lg),
-              const Text(
-                'Safe Watch',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: SwNeutralColors.white,
-                  fontSize: 34,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.5,
-                ),
+              const SizedBox(height: SwSpacing.md),
+              const Center(
+                child: SwBrandWordmark(height: 36),
               ),
               const SizedBox(height: SwSpacing.xs),
               const Text(
@@ -109,7 +87,7 @@ class LoginTemplate extends ConsumerWidget {
                           height: 20,
                           child: CircularProgressIndicator(
                             strokeWidth: 2.5,
-                            color: SwNeutralColors.black,
+                            color: Color(0xFF05131E),
                           ),
                         )
                       : const Icon(Icons.login_rounded, size: 22),

@@ -40,7 +40,7 @@ class SwPosterImage extends StatelessWidget {
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [Color(0xFF1F2329), Color(0xFF0B0C0E)],
+          colors: [Color(0xFF132436), Color(0xFF08111B)],
         ),
       ),
       child: Center(
@@ -80,12 +80,39 @@ class SwPosterImage extends StatelessWidget {
   }
 }
 
-/// Pôster 2:3 com barra de progresso amarela opcional logo abaixo.
+/// Cor da barra de progresso de uma série conforme o estado:
+/// - Assistindo (em andamento): ciano [SwBrandColors.primary]
+/// - Assistida, mas continua (Em dia): âmbar [SwBrandColors.upToDateAmber]
+/// - Assistida e finalizada (Concluída): verde [SwBrandColors.watchedGreen]
+Color swSeriesProgressColor(WatchedItemModel item, {String? statusOverride}) {
+  if (!item.isTvShow) {
+    return item.status == WatchedStatus.watched
+        ? SwBrandColors.watchedGreen
+        : SwBrandColors.primary;
+  }
+  if (!item.isCompleted) return SwBrandColors.primary;
+  final raw = (statusOverride != null && statusOverride.isNotEmpty
+          ? statusOverride
+          : item.showStatus)
+      .toLowerCase();
+  final continuing = raw.contains('returning') ||
+      raw.contains('running') ||
+      raw.contains('in production') ||
+      raw.contains('development') ||
+      raw.contains('planned') ||
+      raw.contains('pilot');
+  return continuing
+      ? SwBrandColors.upToDateAmber
+      : SwBrandColors.watchedGreen;
+}
+
+/// Pôster 2:3 com barra de progresso opcional logo abaixo.
 class SwPosterTile extends StatelessWidget {
   const SwPosterTile({
     required this.imageUrl,
     required this.semanticLabel,
     this.progress,
+    this.progressColor,
     this.onTap,
     this.onLongPress,
     this.borderRadius = 2,
@@ -98,6 +125,7 @@ class SwPosterTile extends StatelessWidget {
   final String imageUrl;
   final String semanticLabel;
   final double? progress;
+  final Color? progressColor;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
   final double borderRadius;
@@ -136,7 +164,7 @@ class SwPosterTile extends StatelessWidget {
               child: LinearProgressIndicator(
                 value: progress!.clamp(0.0, 1.0),
                 backgroundColor: SwSurfaceColors.progressTrack,
-                color: SwBrandColors.primary,
+                color: progressColor ?? SwBrandColors.primary,
               ),
             ),
         ],
@@ -200,6 +228,114 @@ class SwEpisodeCheckButton extends StatelessWidget {
                       color: fgColor,
                       size: size * 0.58,
                     ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Pílula compacta exibindo o tempo restante até o lançamento no lugar do check.
+class SwReleaseCountdownBadge extends StatelessWidget {
+  const SwReleaseCountdownBadge({
+    this.daysUntil,
+    this.airDate,
+    this.onTap,
+    super.key,
+  });
+
+  final int? daysUntil;
+  final String? airDate;
+  final VoidCallback? onTap;
+
+  String? _shortDate(String? raw) {
+    if (raw == null) return null;
+    final dt = swParseAirDate(raw);
+    if (dt == null) return null;
+    final dd = dt.day.toString().padLeft(2, '0');
+    final mm = dt.month.toString().padLeft(2, '0');
+    final yy = (dt.year % 100).toString().padLeft(2, '0');
+    return '$dd/$mm/$yy';
+  }
+
+  String _fullMessage() {
+    if (airDate != null) {
+      final dt = swParseAirDate(airDate!);
+      if (dt != null) {
+        final dd = dt.day.toString().padLeft(2, '0');
+        final mm = dt.month.toString().padLeft(2, '0');
+        final full = '$dd/$mm/${dt.year}';
+        if (daysUntil != null && daysUntil! > 0) {
+          return 'Estreia prevista para $full (em $daysUntil ${daysUntil == 1 ? 'dia' : 'dias'}).';
+        }
+        return 'Estreia prevista para $full.';
+      }
+    }
+    return 'Data de estreia ainda não anunciada.';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final label = swFormatTimeUntilRelease(daysUntil);
+    final shortDate = _shortDate(airDate);
+
+    return Semantics(
+      label: _fullMessage(),
+      child: Material(
+        color: SwBrandColors.upToDateAmber.withValues(alpha: 0.14),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: BorderSide(
+            color: SwBrandColors.upToDateAmber.withValues(alpha: 0.55),
+          ),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: onTap ??
+              () => ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(_fullMessage()),
+                      duration: const Duration(seconds: 2),
+                    ),
+                  ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.schedule_rounded,
+                      size: 12,
+                      color: SwBrandColors.upToDateAmber,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      label,
+                      style: const TextStyle(
+                        color: SwBrandColors.upToDateAmber,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.3,
+                      ),
+                    ),
+                  ],
+                ),
+                if (shortDate != null) ...[
+                  const SizedBox(height: 1),
+                  Text(
+                    shortDate,
+                    style: const TextStyle(
+                      color: SwNeutralColors.gray300,
+                      fontSize: 9,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
         ),
@@ -484,7 +620,7 @@ Future<void> showItemOptionsSheet(
                 : (item.status == WatchedStatus.watched ? 1.0 : 0.0),
             minHeight: 2,
             backgroundColor: SwSurfaceColors.divider,
-            color: SwBrandColors.primary,
+            color: swSeriesProgressColor(item),
           ),
           ListTile(
             leading: const Icon(Icons.edit_outlined, color: SwNeutralColors.white),
@@ -495,31 +631,37 @@ Future<void> showItemOptionsSheet(
             },
           ),
           const Divider(height: 1),
-          ListTile(
-            leading: Icon(
-              item.isFavorite ? Icons.favorite : Icons.favorite_border,
-              color: item.isFavorite ? SwSupportColors.error : SwNeutralColors.white,
-            ),
-            title: Text(
-              item.isFavorite
-                  ? 'Remover dos favoritos'
-                  : 'Adicionar aos favoritos',
-            ),
-            onTap: () {
-              Navigator.pop(sheetContext);
-              notifier.toggleFavorite(item.id);
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(
-                    item.isFavorite
-                        ? '"${item.title}" removido dos favoritos'
-                        : '"${item.title}" adicionado aos favoritos',
+          if (item.isTvShow ||
+              item.status == WatchedStatus.watched ||
+              item.isFavorite) ...[
+            ListTile(
+              leading: Icon(
+                item.isFavorite ? Icons.favorite : Icons.favorite_border,
+                color: item.isFavorite
+                    ? SwSupportColors.error
+                    : SwNeutralColors.white,
+              ),
+              title: Text(
+                item.isFavorite
+                    ? 'Remover dos favoritos'
+                    : 'Adicionar aos favoritos',
+              ),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                notifier.toggleFavorite(item.id);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      item.isFavorite
+                          ? '"${item.title}" removido dos favoritos'
+                          : '"${item.title}" adicionado aos favoritos',
+                    ),
                   ),
-                ),
-              );
-            },
-          ),
-          const Divider(height: 1),
+                );
+              },
+            ),
+            const Divider(height: 1),
+          ],
           ListTile(
             leading: const Icon(Icons.playlist_add, color: SwNeutralColors.white),
             title: const Text('Adicionar à lista'),

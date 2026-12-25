@@ -71,6 +71,9 @@ class ListDetailTemplate extends ConsumerWidget {
                   progress: item.isTvShow && item.hasStarted
                       ? item.progressFraction
                       : null,
+                  progressColor: item.isTvShow && item.hasStarted
+                      ? swSeriesProgressColor(item)
+                      : null,
                   onTap: () => openMediaDetail(context, item.toMedia()),
                   onLongPress: () {
                     showModalBottomSheet<void>(

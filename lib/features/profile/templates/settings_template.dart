@@ -12,6 +12,7 @@ import 'package:safe_watch/features/profile/controllers/user_profile_controller.
 import 'package:safe_watch/features/search/controllers/search_controller.dart';
 import 'package:safe_watch/features/watched_list/controllers/watched_list_controller.dart';
 import 'package:safe_watch/main.dart' show kPrefsTmdbApiKey;
+import 'package:safe_watch/shared/widgets/sw_brand_widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 // ============================================================================
@@ -610,11 +611,14 @@ class _SettingsTemplateState extends ConsumerState<SettingsTemplate> {
             onTap: _confirmClearLocal,
           ),
           const Divider(height: 1),
-          ListTile(
+          const ListTile(
             contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.info_outline),
-            title: const Text('Sobre o Safe Watch'),
-            subtitle: const Text(
+            leading: SwBrandIcon(size: 32),
+            title: Align(
+              alignment: Alignment.centerLeft,
+              child: SwBrandWordmark(height: 18),
+            ),
+            subtitle: Text(
               'Versão 1.0.0 — Tracker pessoal inspirado no TV Time',
               style: TextStyle(color: SwNeutralColors.gray400),
             ),

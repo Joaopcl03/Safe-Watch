@@ -1,4 +1,5 @@
 import 'package:safe_watch/features/search/models/cast_member_model.dart';
+import 'package:safe_watch/features/search/models/episode_model.dart';
 import 'package:safe_watch/features/search/models/season_model.dart';
 import 'package:safe_watch/features/search/models/streaming_source_model.dart';
 import 'package:safe_watch/features/search/models/trakt_ids_model.dart';
@@ -53,6 +54,8 @@ class MediaModel {
     this.trailers = const [],
     this.recommendations = const [],
     this.tmdbWatchProviders = const [],
+    this.lastEpisodeToAir,
+    this.nextEpisodeToAir,
   });
 
   /// Cria um [MediaModel] a partir do JSON de busca do TMDB.
@@ -155,6 +158,16 @@ class MediaModel {
     final brProviders = providersResults?['BR'] as Map<String, dynamic>?;
     final tmdbProviders = parseTmdbWatchProvidersMap(brProviders, region: 'BR');
 
+    EpisodeModel? parseSummaryEpisode(dynamic raw) {
+      if (raw is! Map<String, dynamic>) return null;
+      if (raw['id'] == null ||
+          raw['season_number'] == null ||
+          raw['episode_number'] == null) {
+        return null;
+      }
+      return EpisodeModel.fromTmdbJson(raw);
+    }
+
     return MediaModel(
       id: json['id'] as int,
       title: (json['title'] ?? json['name'] ?? '') as String,
@@ -177,6 +190,8 @@ class MediaModel {
       trailers: trailers,
       recommendations: recommendations,
       tmdbWatchProviders: tmdbProviders,
+      lastEpisodeToAir: parseSummaryEpisode(json['last_episode_to_air']),
+      nextEpisodeToAir: parseSummaryEpisode(json['next_episode_to_air']),
     );
   }
 
@@ -252,6 +267,12 @@ class MediaModel {
 
   /// Fontes de streaming retornadas diretamente pelo TMDB (BR).
   final List<StreamingSourceModel> tmdbWatchProviders;
+
+  /// Último episódio já exibido segundo `/tv/{id}` do TMDB.
+  final EpisodeModel? lastEpisodeToAir;
+
+  /// Próximo episódio agendado segundo `/tv/{id}` do TMDB.
+  final EpisodeModel? nextEpisodeToAir;
 
   /// Converte um mapa regional de `/watch/providers` do TMDB em lista de fontes.
   static List<StreamingSourceModel> parseTmdbWatchProvidersMap(
@@ -346,6 +367,8 @@ class MediaModel {
     List<VideoModel>? trailers,
     List<MediaModel>? recommendations,
     List<StreamingSourceModel>? tmdbWatchProviders,
+    EpisodeModel? lastEpisodeToAir,
+    EpisodeModel? nextEpisodeToAir,
   }) {
     return MediaModel(
       id: id ?? this.id,
@@ -368,6 +391,8 @@ class MediaModel {
       trailers: trailers ?? this.trailers,
       recommendations: recommendations ?? this.recommendations,
       tmdbWatchProviders: tmdbWatchProviders ?? this.tmdbWatchProviders,
+      lastEpisodeToAir: lastEpisodeToAir ?? this.lastEpisodeToAir,
+      nextEpisodeToAir: nextEpisodeToAir ?? this.nextEpisodeToAir,
     );
   }
 

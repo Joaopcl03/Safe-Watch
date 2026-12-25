@@ -9,6 +9,7 @@ import 'package:safe_watch/features/search/models/season_model.dart';
 import 'package:safe_watch/features/search/models/streaming_source_model.dart';
 import 'package:safe_watch/features/watched_list/controllers/watched_list_controller.dart';
 import 'package:safe_watch/features/watched_list/models/watched_item_model.dart';
+import 'package:safe_watch/shared/widgets/sw_brand_widgets.dart';
 import 'package:safe_watch/shared/widgets/sw_media_widgets.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -189,10 +190,15 @@ class _MediaDetailTemplateState extends ConsumerState<MediaDetailTemplate> {
       );
     }
 
+    final showWatchlistBar = localItem == null || !localItem.hasStarted;
+
     return DefaultTabController(
       length: 2,
       initialIndex: inLibrary ? 1 : 0,
       child: Scaffold(
+        bottomNavigationBar: showWatchlistBar
+            ? _WatchlistBottomBar(media: media, localItem: localItem)
+            : null,
         body: NestedScrollView(
           headerSliverBuilder: (context, innerScrolled) => [
             SliverAppBar(
@@ -292,8 +298,11 @@ class _MediaDetailTemplateState extends ConsumerState<MediaDetailTemplate> {
                 value: progress,
                 minHeight: 5,
                 backgroundColor: SwSurfaceColors.progressTrack,
-                color: progress >= 1.0
-                    ? SwBrandColors.watchedGreen
+                color: localItem != null
+                    ? swSeriesProgressColor(
+                        localItem,
+                        statusOverride: media.status,
+                      )
                     : SwBrandColors.primary,
               ),
             ),
@@ -342,14 +351,7 @@ class _ScoreBadge extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const Text(
-          'T',
-          style: TextStyle(
-            color: SwBrandColors.primary,
-            fontSize: 16,
-            fontWeight: FontWeight.w900,
-          ),
-        ),
+        const SwBrandIcon(size: 18),
         const SizedBox(width: 4),
         Text(
           '$percent%',
@@ -461,12 +463,19 @@ class _EpisodesTabState extends ConsumerState<_EpisodesTab> {
     );
   }
 
+  String _formatAirDate(String raw) {
+    final parsed = DateTime.tryParse(raw.trim());
+    if (parsed == null) return raw;
+    final dd = parsed.day.toString().padLeft(2, '0');
+    final mm = parsed.month.toString().padLeft(2, '0');
+    return '$dd/$mm/${parsed.year}';
+  }
+
   @override
   Widget build(BuildContext context) {
     final item = widget.localItem;
     final notifier = ref.read(watchedListControllerProvider.notifier);
     final seasons = widget.media.seasons;
-    final (nextS, nextE) = item?.nextEpisodeToWatch ?? (1, 1);
     final hasStarted = item?.hasStarted ?? false;
     final targetId =
         item?.id ?? 'watched-${widget.media.id}-${widget.media.mediaType.name}';
@@ -478,88 +487,351 @@ class _EpisodesTabState extends ConsumerState<_EpisodesTab> {
         return a.seasonNumber.compareTo(b.seasonNumber);
       });
 
+    // Substitui pelos detalhes já carregados (com airDate/nome dos episódios).
+    final mergedSeasons = [
+      for (final s in sortedSeasons) _loadedSeasons[s.seasonNumber] ?? s,
+    ];
+    final resolution = WatchedItemModel.resolveNextEpisodeForMedia(
+      item,
+      mergedSeasons,
+      showReleaseDate: widget.media.releaseDate,
+      showStatus: widget.media.status,
+      lastEpisodeToAir: widget.media.lastEpisodeToAir,
+      nextEpisodeToAir: widget.media.nextEpisodeToAir,
+    );
+
+    // Avalia se existe ao menos um episódio já lançado para liberar "Marcar tudo".
+    final releasedSeasonsForMarkAll = <SeasonModel>[];
+    for (final s in mergedSeasons) {
+      if (s.seasonNumber <= 0) continue;
+      final hasDetailed =
+          _loadedSeasons.containsKey(s.seasonNumber) || s.episodes.isNotEmpty;
+      final eps = _effectiveEpisodesForSeason(s);
+      final releasedEps = eps
+          .where(
+            (ep) => !swEvaluateEpisodeRelease(
+              seasonNumber: s.seasonNumber,
+              episodeNumber: ep.episodeNumber,
+              episodeAirDate: ep.airDate,
+              seasonAirDate: s.airDate,
+              showReleaseDate: widget.media.releaseDate,
+              showStatus: widget.media.status,
+              lastEpisodeToAir: widget.media.lastEpisodeToAir,
+              nextEpisodeToAir: widget.media.nextEpisodeToAir,
+              hasDetailedAirDate: hasDetailed,
+            ).isUnreleased,
+          )
+          .toList();
+      if (releasedEps.isNotEmpty) {
+        releasedSeasonsForMarkAll.add(
+          s.copyWith(episodes: releasedEps, episodeCount: releasedEps.length),
+        );
+      }
+    }
+
+    Widget buildHeaderCard() {
+      if (resolution.hasNextEpisode) {
+        final nextS = resolution.season!;
+        final nextE = resolution.episode!;
+        final epName = resolution.details?.name.trim() ?? '';
+        final subtitle = hasStarted
+            ? (epName.isNotEmpty
+                ? '${item!.watchedEpisodeCount} vistos • $epName'
+                : '${item!.watchedEpisodeCount} vistos')
+            : (epName.isNotEmpty ? epName : 'Primeiro episódio');
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                SwSpacing.md,
+                SwSpacing.lg,
+                SwSpacing.md,
+                SwSpacing.sm,
+              ),
+              child: Text(
+                hasStarted ? 'Continuar acompanhando' : 'Começar a acompanhar',
+                style: const TextStyle(
+                  color: SwNeutralColors.white,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: SwSpacing.md),
+              child: Material(
+                color: SwSurfaceColors.cardElevated,
+                borderRadius: BorderRadius.circular(8),
+                child: Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: Row(
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: SizedBox(
+                          width: 100,
+                          height: 62,
+                          child: SwPosterImage(
+                            url: item?.effectiveBackdropUrl.isNotEmpty == true
+                                ? item!.effectiveBackdropUrl
+                                : widget.media.fullBackdropUrl,
+                            fallbackTitle: widget.media.title,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'T${nextS.toString().padLeft(2, '0')} | E${nextE.toString().padLeft(2, '0')}',
+                              style: const TextStyle(
+                                color: SwNeutralColors.white,
+                                fontSize: 17,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: SwNeutralColors.gray400,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      SwEpisodeCheckButton(
+                        watchCount: item?.episodeWatchCount(nextS, nextE) ?? 0,
+                        onTap: () => notifier.markEpisodeWatched(
+                          targetId,
+                          nextS,
+                          nextE,
+                          mediaIfNew: widget.media,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      }
+
+      // Série que ainda não começou a lançar nenhum episódio.
+      if (!hasStarted && resolution.hasUpcomingEpisode) {
+        final upS = resolution.upcomingSeason;
+        final upE = resolution.upcomingEpisode;
+        final codeLabel = (upS != null && upE != null)
+            ? 'T${upS.toString().padLeft(2, '0')} | E${upE.toString().padLeft(2, '0')}'
+            : 'Ainda não estreou';
+        final subtitle = resolution.nextAirDate != null
+            ? 'Estreia prevista para ${_formatAirDate(resolution.nextAirDate!)}'
+            : 'Data de estreia ainda não anunciada.';
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(
+                SwSpacing.md,
+                SwSpacing.lg,
+                SwSpacing.md,
+                SwSpacing.sm,
+              ),
+              child: Text(
+                'Em breve',
+                style: TextStyle(
+                  color: SwNeutralColors.white,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: SwSpacing.md),
+              child: Material(
+                color: SwSurfaceColors.cardElevated,
+                borderRadius: BorderRadius.circular(8),
+                child: Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: Row(
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: SizedBox(
+                          width: 100,
+                          height: 62,
+                          child: Opacity(
+                            opacity: 0.72,
+                            child: SwPosterImage(
+                              url: item?.effectiveBackdropUrl.isNotEmpty == true
+                                  ? item!.effectiveBackdropUrl
+                                  : widget.media.fullBackdropUrl,
+                              fallbackTitle: widget.media.title,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              codeLabel,
+                              style: const TextStyle(
+                                color: SwNeutralColors.white,
+                                fontSize: 17,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              subtitle,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: SwNeutralColors.gray400,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      SwReleaseCountdownBadge(
+                        daysUntil: resolution.nextAirDaysUntil,
+                        airDate: resolution.nextAirDate,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      }
+
+      // Todos os episódios disponíveis já foram assistidos — banner contextual.
+      final rawStatus = (widget.media.status.isNotEmpty
+              ? widget.media.status
+              : (item?.showStatus ?? ''))
+          .toLowerCase();
+      final isContinuing = resolution.hasUpcomingEpisode ||
+          rawStatus.contains('returning') ||
+          rawStatus.contains('running') ||
+          rawStatus.contains('in production') ||
+          rawStatus.contains('planned') ||
+          rawStatus.contains('pilot') ||
+          rawStatus.contains('development');
+      final isCanceled =
+          rawStatus.contains('canceled') || rawStatus.contains('cancelled');
+      final isEnded = rawStatus.contains('ended');
+
+      final String title;
+      final String subtitle;
+      final IconData icon;
+      final Color accent;
+
+      if (isContinuing) {
+        title = 'Continua...';
+        subtitle = resolution.nextAirDate != null
+            ? 'Você está em dia! Próximo episódio previsto para ${_formatAirDate(resolution.nextAirDate!)}.'
+            : 'Você está em dia! Aguardando novos episódios.';
+        icon = Icons.schedule_rounded;
+        accent = SwBrandColors.upToDateAmber;
+      } else if (isCanceled) {
+        title = 'Tudo assistido';
+        subtitle =
+            'Série cancelada — todos os episódios disponíveis foram assistidos.';
+        icon = Icons.check_circle_rounded;
+        accent = SwBrandColors.watchedGreen;
+      } else if (isEnded) {
+        title = 'Tudo assistido';
+        subtitle = 'Série concluída — você assistiu todos os episódios!';
+        icon = Icons.check_circle_rounded;
+        accent = SwBrandColors.watchedGreen;
+      } else {
+        title = 'Tudo assistido';
+        subtitle = 'Você assistiu todos os episódios disponíveis.';
+        icon = Icons.check_circle_rounded;
+        accent = SwBrandColors.watchedGreen;
+      }
+
+      final watchedCount = item?.watchedEpisodeCount ?? 0;
+
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(
+          SwSpacing.md,
+          SwSpacing.md,
+          SwSpacing.md,
+          0,
+        ),
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: accent.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: accent.withValues(alpha: 0.45)),
+          ),
+          child: Row(
+            children: [
+              Icon(icon, color: accent, size: 30),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        color: accent,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      style: const TextStyle(
+                        color: SwNeutralColors.gray200,
+                        fontSize: 13,
+                        height: 1.3,
+                      ),
+                    ),
+                    if (watchedCount > 0) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        '$watchedCount episódios assistidos',
+                        style: const TextStyle(
+                          color: SwNeutralColors.gray400,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     return ListView(
       padding: const EdgeInsets.only(bottom: 60),
       children: [
-        // ── Continuar / Começar a acompanhar ────────────────────────────
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            SwSpacing.md,
-            SwSpacing.lg,
-            SwSpacing.md,
-            SwSpacing.sm,
-          ),
-          child: Text(
-            hasStarted ? 'Continuar acompanhando' : 'Começar a acompanhar',
-            style: const TextStyle(
-              color: SwNeutralColors.white,
-              fontSize: 18,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: SwSpacing.md),
-          child: Material(
-            color: SwSurfaceColors.cardElevated,
-            borderRadius: BorderRadius.circular(8),
-            child: Padding(
-              padding: const EdgeInsets.all(10),
-              child: Row(
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(4),
-                    child: SizedBox(
-                      width: 100,
-                      height: 62,
-                      child: SwPosterImage(
-                        url: item?.effectiveBackdropUrl.isNotEmpty == true
-                            ? item!.effectiveBackdropUrl
-                            : widget.media.fullBackdropUrl,
-                        fallbackTitle: widget.media.title,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'T${nextS.toString().padLeft(2, '0')} | E${nextE.toString().padLeft(2, '0')}',
-                          style: const TextStyle(
-                            color: SwNeutralColors.white,
-                            fontSize: 17,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          hasStarted
-                              ? '${item!.watchedEpisodeCount} vistos'
-                              : 'Primeiro episódio',
-                          style: const TextStyle(
-                            color: SwNeutralColors.gray400,
-                            fontSize: 13,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  SwEpisodeCheckButton(
-                    watchCount: item?.episodeWatchCount(nextS, nextE) ?? 0,
-                    onTap: () => notifier.markEpisodeWatched(
-                      targetId,
-                      nextS,
-                      nextE,
-                      mediaIfNew: widget.media,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
+        // ── Continuar / Começar a acompanhar ou Banner de Status ────────
+        buildHeaderCard(),
 
         // ── Todos os episódios ──────────────────────────────────────────
         Padding(
@@ -581,9 +853,9 @@ class _EpisodesTabState extends ConsumerState<_EpisodesTab> {
                   ),
                 ),
               ),
-              if (sortedSeasons.isNotEmpty)
+              if (releasedSeasonsForMarkAll.isNotEmpty)
                 IconButton(
-                  tooltip: 'Marcar todos os episódios',
+                  tooltip: 'Marcar todos os episódios lançados',
                   icon: Container(
                     padding: const EdgeInsets.all(4),
                     decoration: BoxDecoration(
@@ -598,7 +870,7 @@ class _EpisodesTabState extends ConsumerState<_EpisodesTab> {
                       builder: (ctx) => AlertDialog(
                         title: const Text('Marcar tudo como assistido?'),
                         content: Text(
-                          'Todos os episódios de "${widget.media.title}" serão marcados como assistidos.',
+                          'Todos os episódios já lançados de "${widget.media.title}" serão marcados como assistidos.',
                         ),
                         actions: [
                           TextButton(
@@ -615,7 +887,7 @@ class _EpisodesTabState extends ConsumerState<_EpisodesTab> {
                     if (confirm == true) {
                       await notifier.markAllEpisodesWatched(
                         targetId,
-                        sortedSeasons,
+                        releasedSeasonsForMarkAll,
                         mediaIfNew: widget.media,
                       );
                     }
@@ -683,6 +955,29 @@ class _EpisodesTabState extends ConsumerState<_EpisodesTab> {
     final seasonFraction = total > 0 ? (watchedInSeason / total).clamp(0.0, 1.0) : 0.0;
     final complete = total > 0 && watchedInSeason >= total;
     final seasonLabel = sNum == 0 ? 'Especiais' : 'Temporada $sNum';
+    final seasonEpisodes = _effectiveEpisodesForSeason(season);
+    final hasDetailed = _loadedSeasons.containsKey(sNum) || season.episodes.isNotEmpty;
+    final releaseMap = <int, EpisodeReleaseInfo>{
+      for (final ep in seasonEpisodes)
+        ep.episodeNumber: swEvaluateEpisodeRelease(
+          seasonNumber: sNum,
+          episodeNumber: ep.episodeNumber,
+          episodeAirDate: ep.airDate,
+          seasonAirDate: season.airDate,
+          showReleaseDate: widget.media.releaseDate,
+          showStatus: widget.media.status,
+          lastEpisodeToAir: widget.media.lastEpisodeToAir,
+          nextEpisodeToAir: widget.media.nextEpisodeToAir,
+          hasDetailedAirDate: hasDetailed,
+        ),
+    };
+    final releasedEps = seasonEpisodes
+        .where((ep) => !(releaseMap[ep.episodeNumber]?.isUnreleased ?? false))
+        .toList();
+    final seasonNotStarted =
+        watchedInSeason == 0 && releasedEps.isEmpty && seasonEpisodes.isNotEmpty;
+    final firstSeasonRelease =
+        seasonNotStarted ? releaseMap[seasonEpisodes.first.episodeNumber] : null;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: SwSpacing.md, vertical: 5),
@@ -734,21 +1029,27 @@ class _EpisodesTabState extends ConsumerState<_EpisodesTab> {
                           ),
                         ),
                         const SizedBox(width: 12),
-                        SwEpisodeCheckButton(
-                          size: 36,
-                          watchCount: complete ? 1 : 0,
-                          onTap: () {
-                            final eps = _effectiveEpisodesForSeason(season)
-                                .map((e) => e.episodeNumber)
-                                .toList();
-                            notifier.toggleSeasonWatched(
-                              targetId,
-                              sNum,
-                              eps,
-                              mediaIfNew: widget.media,
-                            );
-                          },
-                        ),
+                        if (seasonNotStarted)
+                          SwReleaseCountdownBadge(
+                            daysUntil: firstSeasonRelease?.daysUntil,
+                            airDate: firstSeasonRelease?.airDate,
+                          )
+                        else
+                          SwEpisodeCheckButton(
+                            size: 36,
+                            watchCount: complete ? 1 : 0,
+                            onTap: () {
+                              final eps = releasedEps
+                                  .map((e) => e.episodeNumber)
+                                  .toList();
+                              notifier.toggleSeasonWatched(
+                                targetId,
+                                sNum,
+                                eps,
+                                mediaIfNew: widget.media,
+                              );
+                            },
+                          ),
                       ],
                     ),
                   ),
@@ -770,9 +1071,11 @@ class _EpisodesTabState extends ConsumerState<_EpisodesTab> {
             ),
           ),
           if (expanded)
-            for (final ep in _effectiveEpisodesForSeason(season))
+            for (final ep in seasonEpisodes)
               _EpisodeRow(
                 episode: ep,
+                releaseInfo: releaseMap[ep.episodeNumber] ??
+                    const EpisodeReleaseInfo(isUnreleased: false),
                 watchCount:
                     item?.episodeWatchCount(ep.seasonNumber, ep.episodeNumber) ??
                         0,
@@ -781,7 +1084,7 @@ class _EpisodesTabState extends ConsumerState<_EpisodesTab> {
                       item?.episodeWatchCount(ep.seasonNumber, ep.episodeNumber) ??
                           0;
                   if (count == 0) {
-                    // Encontra episódios anteriores ainda NÃO assistidos.
+                    // Encontra episódios anteriores já lançados e ainda NÃO assistidos.
                     final unwatchedAbove = <(int, int)>[];
                     if (ep.seasonNumber == 0) {
                       for (var e = 1; e < ep.episodeNumber; e++) {
@@ -795,18 +1098,40 @@ class _EpisodesTabState extends ConsumerState<_EpisodesTab> {
                       for (final s in ordered) {
                         if (s.seasonNumber <= 0) continue;
                         if (s.seasonNumber >= ep.seasonNumber) break;
-                        final epNums = _effectiveEpisodesForSeason(s)
-                            .map((x) => x.episodeNumber)
-                            .toList();
-                        for (final eNum in epNums) {
-                          if ((item?.episodeWatchCount(s.seasonNumber, eNum) ?? 0) ==
+                        final prevSeasonDetailed =
+                            _loadedSeasons.containsKey(s.seasonNumber) ||
+                                s.episodes.isNotEmpty;
+                        for (final prevEp in _effectiveEpisodesForSeason(s)) {
+                          final prevRel = swEvaluateEpisodeRelease(
+                            seasonNumber: s.seasonNumber,
+                            episodeNumber: prevEp.episodeNumber,
+                            episodeAirDate: prevEp.airDate,
+                            seasonAirDate: s.airDate,
+                            showReleaseDate: widget.media.releaseDate,
+                            showStatus: widget.media.status,
+                            lastEpisodeToAir: widget.media.lastEpisodeToAir,
+                            nextEpisodeToAir: widget.media.nextEpisodeToAir,
+                            hasDetailedAirDate: prevSeasonDetailed,
+                          );
+                          if (prevRel.isUnreleased) continue;
+                          if ((item?.episodeWatchCount(
+                                    s.seasonNumber,
+                                    prevEp.episodeNumber,
+                                  ) ??
+                                  0) ==
                               0) {
-                            unwatchedAbove.add((s.seasonNumber, eNum));
+                            unwatchedAbove.add(
+                              (s.seasonNumber, prevEp.episodeNumber),
+                            );
                           }
                         }
                       }
-                      for (final prev in _effectiveEpisodesForSeason(season)) {
+                      for (final prev in seasonEpisodes) {
                         if (prev.episodeNumber >= ep.episodeNumber) break;
+                        if (releaseMap[prev.episodeNumber]?.isUnreleased ??
+                            false) {
+                          continue;
+                        }
                         if ((item?.episodeWatchCount(
                                   ep.seasonNumber,
                                   prev.episodeNumber,
@@ -904,17 +1229,20 @@ class _EpisodesTabState extends ConsumerState<_EpisodesTab> {
 class _EpisodeRow extends StatelessWidget {
   const _EpisodeRow({
     required this.episode,
+    required this.releaseInfo,
     required this.watchCount,
     required this.onCheckTap,
   });
 
   final EpisodeModel episode;
+  final EpisodeReleaseInfo releaseInfo;
   final int watchCount;
   final VoidCallback onCheckTap;
 
   @override
   Widget build(BuildContext context) {
     final watched = watchCount > 0;
+    final showCountdown = !watched && releaseInfo.isUnreleased;
     final stillUrl = ApiConfig.tmdbStillUrl(episode.stillPath);
 
     return Container(
@@ -932,7 +1260,7 @@ class _EpisodeRow extends StatelessWidget {
               width: 100,
               height: 58,
               child: Opacity(
-                opacity: watched ? 0.55 : 1.0,
+                opacity: watched ? 0.55 : (showCountdown ? 0.72 : 1.0),
                 child: SwPosterImage(
                   url: stillUrl,
                   fallbackIcon: Icons.play_arrow_outlined,
@@ -949,7 +1277,7 @@ class _EpisodeRow extends StatelessWidget {
                   'T${episode.seasonNumber.toString().padLeft(2, '0')} | '
                   'E${episode.episodeNumber.toString().padLeft(2, '0')}',
                   style: TextStyle(
-                    color: watched
+                    color: (watched || showCountdown)
                         ? SwNeutralColors.gray400
                         : SwNeutralColors.white,
                     fontSize: 15,
@@ -964,7 +1292,9 @@ class _EpisodeRow extends StatelessWidget {
                   style: TextStyle(
                     color: watched
                         ? SwNeutralColors.gray500
-                        : SwNeutralColors.gray200,
+                        : (showCountdown
+                            ? SwNeutralColors.gray300
+                            : SwNeutralColors.gray200),
                     fontSize: 13,
                   ),
                 ),
@@ -972,12 +1302,18 @@ class _EpisodeRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          SwEpisodeCheckButton(
-            watchCount: watchCount,
-            size: 36,
-            onTap: onCheckTap,
-            onLongPress: onCheckTap,
-          ),
+          if (showCountdown)
+            SwReleaseCountdownBadge(
+              daysUntil: releaseInfo.daysUntil,
+              airDate: releaseInfo.airDate,
+            )
+          else
+            SwEpisodeCheckButton(
+              watchCount: watchCount,
+              size: 36,
+              onTap: onCheckTap,
+              onLongPress: onCheckTap,
+            ),
         ],
       ),
     );
@@ -1016,6 +1352,21 @@ class _AboutTab extends ConsumerWidget {
                 ? localItem!.episodeRuntime
                 : localItem!.movieRuntime)
             : 0);
+    final libraryItems =
+        ref.watch(watchedListControllerProvider).valueOrNull ?? const [];
+    final filteredRecommendations = media.recommendations.where((rec) {
+      if (rec.id == media.id && rec.mediaType == media.mediaType) {
+        return false;
+      }
+      final recTitle = rec.title.trim().toLowerCase();
+      return !libraryItems.any(
+        (i) =>
+            i.mediaType == rec.mediaType &&
+            (i.mediaId == rec.id ||
+                (recTitle.isNotEmpty &&
+                    i.title.trim().toLowerCase() == recTitle)),
+      );
+    }).toList();
     final starScore = media.voteAverage / 2.0;
 
     return ListView(
@@ -1109,14 +1460,7 @@ class _AboutTab extends ConsumerWidget {
           const SizedBox(height: 10),
           Row(
             children: [
-              const Text(
-                'T',
-                style: TextStyle(
-                  color: SwBrandColors.primary,
-                  fontSize: 18,
-                  fontWeight: FontWeight.w900,
-                ),
-              ),
+              const SwBrandIcon(size: 18),
               const SizedBox(width: 8),
               for (var i = 1; i <= 5; i++)
                 Icon(
@@ -1290,7 +1634,7 @@ class _AboutTab extends ConsumerWidget {
         ],
 
         // ── As pessoas também assistiram ────────────────────────────────
-        if (media.recommendations.isNotEmpty) ...[
+        if (filteredRecommendations.isNotEmpty) ...[
           const SizedBox(height: SwSpacing.lg),
           const Text(
             'As pessoas também assistiram',
@@ -1305,17 +1649,51 @@ class _AboutTab extends ConsumerWidget {
             height: 165,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
-              itemCount: media.recommendations.length,
+              itemCount: filteredRecommendations.length,
               separatorBuilder: (_, __) => const SizedBox(width: 8),
               itemBuilder: (context, i) {
-                final rec = media.recommendations[i];
+                final rec = filteredRecommendations[i];
                 return SizedBox(
                   width: 110,
-                  child: SwPosterTile(
-                    imageUrl: rec.fullPosterUrl,
-                    semanticLabel: rec.title,
-                    borderRadius: 6,
-                    onTap: () => openMediaDetail(context, rec),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      SwPosterTile(
+                        imageUrl: rec.fullPosterUrl,
+                        semanticLabel: rec.title,
+                        borderRadius: 6,
+                        onTap: () => openMediaDetail(context, rec),
+                      ),
+                      Positioned(
+                        top: 5,
+                        right: 5,
+                        child: _QuickAddPosterButton(
+                          title: rec.title,
+                          onPressed: () async {
+                            final messenger = ScaffoldMessenger.of(context);
+                            final notifier = ref
+                                .read(watchedListControllerProvider.notifier);
+                            final added = await notifier.addToWatched(rec);
+                            messenger
+                              ..hideCurrentSnackBar()
+                              ..showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    '"${rec.title}" adicionado à lista para assistir!',
+                                  ),
+                                  duration: const Duration(seconds: 3),
+                                  action: SnackBarAction(
+                                    label: 'DESFAZER',
+                                    textColor: SwBrandColors.primary,
+                                    onPressed: () =>
+                                        notifier.removeFromWatched(added.id),
+                                  ),
+                                ),
+                              );
+                          },
+                        ),
+                      ),
+                    ],
                   ),
                 );
               },
@@ -1441,7 +1819,13 @@ class _MovieDetailScaffold extends ConsumerWidget {
     final notifier = ref.read(watchedListControllerProvider.notifier);
     final watched = localItem?.status == WatchedStatus.watched;
 
+    final showWatchlistBar =
+        localItem == null || localItem!.status == WatchedStatus.wantToWatch;
+
     return Scaffold(
+      bottomNavigationBar: showWatchlistBar
+          ? _WatchlistBottomBar(media: media, localItem: localItem)
+          : null,
       body: CustomScrollView(
         slivers: [
           SliverAppBar(
@@ -1564,22 +1948,23 @@ class _MovieDetailScaffold extends ConsumerWidget {
                     ),
                   ],
                   const SizedBox(width: 8),
-                  IconButton(
-                    tooltip: 'Favorito',
-                    icon: Icon(
-                      localItem?.isFavorite == true
-                          ? Icons.favorite
-                          : Icons.favorite_border,
-                      color: localItem?.isFavorite == true
-                          ? SwSupportColors.error
-                          : SwNeutralColors.white,
+                  if (watched || localItem?.isFavorite == true)
+                    IconButton(
+                      tooltip: 'Favorito',
+                      icon: Icon(
+                        localItem?.isFavorite == true
+                            ? Icons.favorite
+                            : Icons.favorite_border,
+                        color: localItem?.isFavorite == true
+                            ? SwSupportColors.error
+                            : SwNeutralColors.white,
+                      ),
+                      onPressed: () async {
+                        final target =
+                            localItem ?? await notifier.addToWatched(media);
+                        await notifier.toggleFavorite(target.id);
+                      },
                     ),
-                    onPressed: () async {
-                      final target =
-                          localItem ?? await notifier.addToWatched(media);
-                      await notifier.toggleFavorite(target.id);
-                    },
-                  ),
                   IconButton(
                     tooltip: 'Adicionar à lista',
                     icon: const Icon(Icons.playlist_add),
@@ -1611,6 +1996,157 @@ class _MovieDetailScaffold extends ConsumerWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Box compacta "+" no canto superior direito do pôster de recomendação.
+class _QuickAddPosterButton extends StatelessWidget {
+  const _QuickAddPosterButton({
+    required this.title,
+    required this.onPressed,
+  });
+
+  final String title;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: 'Adicionar $title para assistir',
+      child: Material(
+        color: const Color(0xB8070D14),
+        shape: RoundedRectangleBorder(
+          side: const BorderSide(color: SwBrandColors.primary, width: 1.8),
+          borderRadius: BorderRadius.circular(5),
+        ),
+        child: InkWell(
+          onTap: onPressed,
+          borderRadius: BorderRadius.circular(5),
+          child: const SizedBox(
+            width: 26,
+            height: 26,
+            child: Center(
+              child: Icon(
+                Icons.add,
+                color: SwBrandColors.primary,
+                size: 17,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Barra fixa inferior exibida quando o título ainda não está na lista
+/// ou está apenas em "Assistir a seguir" (ainda não assistido/iniciado).
+class _WatchlistBottomBar extends ConsumerWidget {
+  const _WatchlistBottomBar({
+    required this.media,
+    required this.localItem,
+  });
+
+  final MediaModel media;
+  final WatchedItemModel? localItem;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final queued = localItem != null;
+
+    return Container(
+      decoration: const BoxDecoration(
+        color: SwSurfaceColors.surface,
+        border: Border(
+          top: BorderSide(color: SwSurfaceColors.divider, width: 1),
+        ),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: SwSpacing.md,
+            vertical: SwSpacing.sm,
+          ),
+          child: SizedBox(
+            height: 48,
+            width: double.infinity,
+            child: queued
+                ? OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: SwSupportColors.error,
+                      side: const BorderSide(
+                        color: SwSupportColors.error,
+                        width: 1.5,
+                      ),
+                    ),
+                    onPressed: () async {
+                      final messenger = ScaffoldMessenger.of(context);
+                      final notifier =
+                          ref.read(watchedListControllerProvider.notifier);
+                      await notifier.removeFromWatched(localItem!.id);
+                      messenger
+                        ..hideCurrentSnackBar()
+                        ..showSnackBar(
+                          SnackBar(
+                            content: Text('"${media.title}" removido da lista'),
+                            duration: const Duration(seconds: 3),
+                            action: SnackBarAction(
+                              label: 'DESFAZER',
+                              textColor: SwBrandColors.primary,
+                              onPressed: () => notifier.addToWatched(media),
+                            ),
+                          ),
+                        );
+                    },
+                    icon: const Icon(Icons.remove_circle_outline, size: 22),
+                    label: const Text(
+                      'REMOVER DA LISTA',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.4,
+                      ),
+                    ),
+                  )
+                : ElevatedButton.icon(
+                    onPressed: () async {
+                      final messenger = ScaffoldMessenger.of(context);
+                      final notifier =
+                          ref.read(watchedListControllerProvider.notifier);
+                      final added = await notifier.addToWatched(media);
+                      messenger
+                        ..hideCurrentSnackBar()
+                        ..showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              '"${media.title}" adicionado à lista para assistir!',
+                            ),
+                            duration: const Duration(seconds: 3),
+                            action: SnackBarAction(
+                              label: 'DESFAZER',
+                              textColor: SwBrandColors.primary,
+                              onPressed: () =>
+                                  notifier.removeFromWatched(added.id),
+                            ),
+                          ),
+                        );
+                    },
+                    icon: const Icon(Icons.add_rounded, size: 22),
+                    label: const Text(
+                      'ADICIONAR À LISTA PARA ASSISTIR',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.4,
+                      ),
+                    ),
+                  ),
+          ),
+        ),
       ),
     );
   }

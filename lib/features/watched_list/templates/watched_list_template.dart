@@ -7,6 +7,7 @@ import 'package:safe_watch/features/search/controllers/search_controller.dart';
 import 'package:safe_watch/features/search/models/media_model.dart';
 import 'package:safe_watch/features/watched_list/controllers/watched_list_controller.dart';
 import 'package:safe_watch/features/watched_list/models/watched_item_model.dart';
+import 'package:safe_watch/shared/widgets/sw_brand_widgets.dart';
 import 'package:safe_watch/shared/widgets/sw_media_widgets.dart';
 
 // ============================================================================
@@ -38,6 +39,19 @@ class WatchedListTemplate extends StatelessWidget {
           bottom: false,
           child: Column(
             children: [
+              const SizedBox(
+                height: 36,
+                child: Center(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SwBrandIcon(size: 22),
+                      SizedBox(width: 8),
+                      SwBrandWordmark(height: 18),
+                    ],
+                  ),
+                ),
+              ),
               const TabBar(
                 indicatorWeight: 3,
                 tabs: [
@@ -277,6 +291,8 @@ class _PosterGrid extends ConsumerWidget {
                   imageUrl: item.effectivePosterUrl,
                   semanticLabel: item.title,
                   progress: section.showProgress ? item.progressFraction : null,
+                  progressColor:
+                      section.showProgress ? swSeriesProgressColor(item) : null,
                   onTap: () => openMediaDetail(context, item.toMedia()),
                   onLongPress: () => showItemOptionsSheet(context, ref, item),
                 );
@@ -310,7 +326,17 @@ class _TvTimeItemList extends ConsumerWidget {
           final remaining = item.remainingEpisodes > 1
               ? item.remainingEpisodes - 1
               : 0;
-          final isPremiere = item.isTvShow && nextE == 1;
+          final unstartedRelease = item.isTvShow && !item.hasStarted
+              ? swEvaluateEpisodeRelease(
+                  seasonNumber: 1,
+                  episodeNumber: 1,
+                  showReleaseDate: item.releaseDate,
+                  showStatus: item.showStatus,
+                )
+              : null;
+          final isUnreleasedShow = unstartedRelease?.isUnreleased ?? false;
+          final isPremiere =
+              item.isTvShow && !item.isCompleted && !isUnreleasedShow && nextE == 1;
 
           return Material(
             color: SwSurfaceColors.cardElevated,
@@ -383,7 +409,9 @@ class _TvTimeItemList extends ConsumerWidget {
                             children: [
                               Text(
                                 item.isTvShow
-                                    ? item.progressText
+                                    ? (isUnreleasedShow
+                                        ? 'Em breve'
+                                        : item.progressText)
                                     : (item.releaseDate.length >= 4
                                         ? item.releaseDate.substring(0, 4)
                                         : 'Filme'),
@@ -409,9 +437,11 @@ class _TvTimeItemList extends ConsumerWidget {
                           const SizedBox(height: 2),
                           Text(
                             item.isTvShow
-                                ? (item.hasStarted
-                                    ? '${item.watchedEpisodeCount} episódios vistos'
-                                    : 'Toque para começar')
+                                ? (isUnreleasedShow
+                                    ? 'Ainda não estreou'
+                                    : (item.hasStarted
+                                        ? '${item.watchedEpisodeCount} episódios vistos'
+                                        : 'Toque para começar'))
                                 : (watched ? 'Assistido' : 'Não assistido'),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -442,7 +472,13 @@ class _TvTimeItemList extends ConsumerWidget {
                       ),
                     ),
                     const SizedBox(width: 10),
-                    SwEpisodeCheckButton(
+                    if (isUnreleasedShow)
+                      SwReleaseCountdownBadge(
+                        daysUntil: unstartedRelease?.daysUntil,
+                        airDate: unstartedRelease?.airDate,
+                      )
+                    else
+                      SwEpisodeCheckButton(
                       watchCount: item.isTvShow
                           ? (item.isCompleted ? 1 : 0)
                           : (watched ? (item.watchCount > 0 ? item.watchCount : 1) : 0),
@@ -450,6 +486,10 @@ class _TvTimeItemList extends ConsumerWidget {
                         final notifier =
                             ref.read(watchedListControllerProvider.notifier);
                         if (item.isTvShow) {
+                          if (item.isCompleted) {
+                            openMediaDetail(context, item.toMedia());
+                            return;
+                          }
                           notifier.markEpisodeWatched(item.id, nextS, nextE);
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(

@@ -1,4 +1,6 @@
+import 'package:safe_watch/features/search/models/episode_model.dart';
 import 'package:safe_watch/features/search/models/media_model.dart';
+import 'package:safe_watch/features/search/models/season_model.dart';
 
 // ============================================================================
 // Safe Watch — Watched Item Model
@@ -27,6 +29,206 @@ enum TvSeriesCategory {
   finished,
   watchLater,
   archived,
+}
+
+/// Informações de lançamento de um episódio.
+class EpisodeReleaseInfo {
+  const EpisodeReleaseInfo({
+    required this.isUnreleased,
+    this.daysUntil,
+    this.airDate,
+  });
+
+  final bool isUnreleased;
+  final int? daysUntil;
+  final String? airDate;
+}
+
+/// Faz parse de uma data ISO (`YYYY-MM-DD`) mantendo apenas ano/mês/dia.
+DateTime? swParseAirDate(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return null;
+  final parsed = DateTime.tryParse(trimmed);
+  if (parsed == null) return null;
+  return DateTime(parsed.year, parsed.month, parsed.day);
+}
+
+/// Formata o tempo restante até o lançamento de um episódio/série.
+String swFormatTimeUntilRelease(int? daysUntil) {
+  if (daysUntil == null) return 'EM BREVE';
+  if (daysUntil <= 0) return 'HOJE';
+  if (daysUntil == 1) return '1 DIA';
+  if (daysUntil < 30) return '$daysUntil DIAS';
+  if (daysUntil < 365) {
+    final months = (daysUntil / 30).floor();
+    return months <= 1 ? '1 MÊS' : '$months MESES';
+  }
+  final years = (daysUntil / 365).floor();
+  return years <= 1 ? '1 ANO' : '$years ANOS';
+}
+
+/// Avalia se um episódio ainda não foi lançado usando os metadados do TMDB.
+EpisodeReleaseInfo swEvaluateEpisodeRelease({
+  required int seasonNumber,
+  required int episodeNumber,
+  String episodeAirDate = '',
+  String seasonAirDate = '',
+  String showReleaseDate = '',
+  String showStatus = '',
+  EpisodeModel? lastEpisodeToAir,
+  EpisodeModel? nextEpisodeToAir,
+  bool hasDetailedAirDate = false,
+  DateTime? now,
+}) {
+  final refNow = now ?? DateTime.now();
+  final today = DateTime(refNow.year, refNow.month, refNow.day);
+
+  int daysFrom(DateTime target) => target.difference(today).inDays;
+
+  // 1. Data exata do episódio tem prioridade máxima.
+  final epDay = swParseAirDate(episodeAirDate);
+  if (epDay != null) {
+    if (epDay.isAfter(today)) {
+      return EpisodeReleaseInfo(
+        isUnreleased: true,
+        daysUntil: daysFrom(epDay),
+        airDate: episodeAirDate.trim(),
+      );
+    }
+    return EpisodeReleaseInfo(
+      isUnreleased: false,
+      airDate: episodeAirDate.trim(),
+    );
+  }
+
+  // 2. Próximo episódio agendado informado pelo TMDB em /tv/{id}.
+  if (nextEpisodeToAir != null &&
+      nextEpisodeToAir.seasonNumber == seasonNumber &&
+      nextEpisodeToAir.episodeNumber == episodeNumber) {
+    final nextDay = swParseAirDate(nextEpisodeToAir.airDate);
+    if (nextDay == null || nextDay.isAfter(today)) {
+      return EpisodeReleaseInfo(
+        isUnreleased: true,
+        daysUntil: nextDay != null ? daysFrom(nextDay) : null,
+        airDate: nextEpisodeToAir.airDate.trim().isNotEmpty
+            ? nextEpisodeToAir.airDate.trim()
+            : null,
+      );
+    }
+  }
+
+  // 3. Comparação com last_episode_to_air / série que ainda nunca estreou.
+  if (seasonNumber > 0) {
+    if (lastEpisodeToAir != null && lastEpisodeToAir.seasonNumber > 0) {
+      final isAfterLast = seasonNumber > lastEpisodeToAir.seasonNumber ||
+          (seasonNumber == lastEpisodeToAir.seasonNumber &&
+              episodeNumber > lastEpisodeToAir.episodeNumber);
+      if (isAfterLast) {
+        final seasonDay = seasonNumber > lastEpisodeToAir.seasonNumber
+            ? swParseAirDate(seasonAirDate)
+            : null;
+        if (seasonDay != null && seasonDay.isAfter(today)) {
+          return EpisodeReleaseInfo(
+            isUnreleased: true,
+            daysUntil: daysFrom(seasonDay),
+            airDate: seasonAirDate.trim(),
+          );
+        }
+        return const EpisodeReleaseInfo(isUnreleased: true);
+      }
+    } else if (nextEpisodeToAir != null) {
+      final nextDay = swParseAirDate(nextEpisodeToAir.airDate);
+      final matchesNext = (seasonNumber == nextEpisodeToAir.seasonNumber &&
+              episodeNumber == nextEpisodeToAir.episodeNumber) ||
+          (seasonNumber == 1 && episodeNumber == 1);
+      if (matchesNext && nextDay != null && nextDay.isAfter(today)) {
+        return EpisodeReleaseInfo(
+          isUnreleased: true,
+          daysUntil: daysFrom(nextDay),
+          airDate: nextEpisodeToAir.airDate.trim(),
+        );
+      }
+      final seasonDay = swParseAirDate(seasonAirDate);
+      if (seasonDay != null && seasonDay.isAfter(today)) {
+        return EpisodeReleaseInfo(
+          isUnreleased: true,
+          daysUntil: daysFrom(seasonDay),
+          airDate: seasonAirDate.trim(),
+        );
+      }
+      return const EpisodeReleaseInfo(isUnreleased: true);
+    }
+  }
+
+  // 4. Data da temporada no futuro.
+  final seasonDay = swParseAirDate(seasonAirDate);
+  if (seasonDay != null && seasonDay.isAfter(today)) {
+    return EpisodeReleaseInfo(
+      isUnreleased: true,
+      daysUntil: daysFrom(seasonDay),
+      airDate: seasonAirDate.trim(),
+    );
+  }
+
+  // 5. Data de estreia da série no futuro.
+  final showDay = swParseAirDate(showReleaseDate);
+  if (showDay != null && showDay.isAfter(today)) {
+    return EpisodeReleaseInfo(
+      isUnreleased: true,
+      daysUntil: daysFrom(showDay),
+      airDate: showReleaseDate.trim(),
+    );
+  }
+
+  final lowerStatus = showStatus.toLowerCase();
+  final ongoingOrPlanned = lowerStatus.contains('returning') ||
+      lowerStatus.contains('in production') ||
+      lowerStatus.contains('planned') ||
+      lowerStatus.contains('pilot') ||
+      lowerStatus.contains('development') ||
+      lowerStatus.contains('running');
+
+  // 6. Detalhe da temporada já carregado, mas episódio ainda sem airDate.
+  if (hasDetailedAirDate && episodeAirDate.trim().isEmpty && ongoingOrPlanned) {
+    return const EpisodeReleaseInfo(isUnreleased: true);
+  }
+
+  // 7. Nenhuma data informada + status de série ainda não lançada.
+  if (episodeAirDate.trim().isEmpty &&
+      seasonAirDate.trim().isEmpty &&
+      showReleaseDate.trim().isEmpty &&
+      (lowerStatus.contains('planned') ||
+          lowerStatus.contains('in production') ||
+          lowerStatus.contains('pilot'))) {
+    return const EpisodeReleaseInfo(isUnreleased: true);
+  }
+
+  return const EpisodeReleaseInfo(isUnreleased: false);
+}
+
+/// Resultado da resolução do próximo episódio real disponível de uma série.
+class NextEpisodeResolution {
+  const NextEpisodeResolution({
+    this.season,
+    this.episode,
+    this.details,
+    this.hasUpcomingEpisode = false,
+    this.nextAirDate,
+    this.nextAirDaysUntil,
+    this.upcomingSeason,
+    this.upcomingEpisode,
+  });
+
+  final int? season;
+  final int? episode;
+  final EpisodeModel? details;
+  final bool hasUpcomingEpisode;
+  final String? nextAirDate;
+  final int? nextAirDaysUntil;
+  final int? upcomingSeason;
+  final int? upcomingEpisode;
+
+  bool get hasNextEpisode => season != null && episode != null;
 }
 
 /// Modelo de dados para um item na biblioteca do usuário.
@@ -292,7 +494,9 @@ class WatchedItemModel {
     return s.contains('returning') ||
         s.contains('running') ||
         s.contains('in production') ||
-        s.contains('development');
+        s.contains('development') ||
+        s.contains('planned') ||
+        s.contains('pilot');
   }
 
   /// Se o item foi totalmente concluído.
@@ -340,9 +544,186 @@ class WatchedItemModel {
     return (maxSeason, maxEp + 1);
   }
 
-  /// Texto de progresso formatado (ex: "T02 | E05").
+  /// Resolve o próximo episódio real disponível com base nas temporadas do TMDB.
+  NextEpisodeResolution resolveNextAvailableEpisode(
+    List<SeasonModel> seasons, {
+    DateTime? now,
+  }) =>
+      resolveNextEpisodeForMedia(this, seasons, now: now);
+
+  /// Resolve o próximo episódio real disponível mesmo quando [item] ainda é `null`.
+  static NextEpisodeResolution resolveNextEpisodeForMedia(
+    WatchedItemModel? item,
+    List<SeasonModel> seasons, {
+    String showReleaseDate = '',
+    String showStatus = '',
+    EpisodeModel? lastEpisodeToAir,
+    EpisodeModel? nextEpisodeToAir,
+    DateTime? now,
+  }) {
+    final effectiveShowReleaseDate = showReleaseDate.isNotEmpty
+        ? showReleaseDate
+        : (item?.releaseDate ?? '');
+    final effectiveShowStatus =
+        showStatus.isNotEmpty ? showStatus : (item?.showStatus ?? '');
+
+    final regular = seasons
+        .where((s) =>
+            s.seasonNumber > 0 && (s.episodeCount > 0 || s.episodes.isNotEmpty))
+        .toList()
+      ..sort((a, b) => a.seasonNumber.compareTo(b.seasonNumber));
+
+    var hasUpcoming = false;
+    String? nextAirDate;
+    int? nextAirDaysUntil;
+    int? upcomingSeason;
+    int? upcomingEpisode;
+
+    void recordUpcoming(int s, int e, EpisodeReleaseInfo info) {
+      if (!hasUpcoming) {
+        hasUpcoming = true;
+        upcomingSeason = s;
+        upcomingEpisode = e;
+        nextAirDate = info.airDate;
+        nextAirDaysUntil = info.daysUntil;
+      } else if (nextAirDate == null && info.airDate != null) {
+        nextAirDate = info.airDate;
+        nextAirDaysUntil = info.daysUntil;
+      }
+    }
+
+    if (regular.isEmpty) {
+      if (item != null && item.isCompleted) {
+        return const NextEpisodeResolution();
+      }
+      final (s, e) = item?.nextEpisodeToWatch ?? (1, 1);
+      final info = swEvaluateEpisodeRelease(
+        seasonNumber: s,
+        episodeNumber: e,
+        showReleaseDate: effectiveShowReleaseDate,
+        showStatus: effectiveShowStatus,
+        lastEpisodeToAir: lastEpisodeToAir,
+        nextEpisodeToAir: nextEpisodeToAir,
+        now: now,
+      );
+      if (info.isUnreleased) {
+        return NextEpisodeResolution(
+          hasUpcomingEpisode: true,
+          nextAirDate: info.airDate,
+          nextAirDaysUntil: info.daysUntil,
+          upcomingSeason: s,
+          upcomingEpisode: e,
+        );
+      }
+      return NextEpisodeResolution(season: s, episode: e);
+    }
+
+    final useImportedSkip = item != null &&
+        item.watchedEpisodes.isEmpty &&
+        item.importedEpisodesWatched > 0;
+    if (useImportedSkip && item.isCompleted) {
+      return const NextEpisodeResolution();
+    }
+    var remainingToSkip = useImportedSkip ? item.importedEpisodesWatched : 0;
+
+    for (final season in regular) {
+      final hasDetailed = season.episodes.isNotEmpty;
+      final orderedEpisodes = [...season.episodes]
+        ..removeWhere((e) => e.episodeNumber <= 0)
+        ..sort((a, b) => a.episodeNumber.compareTo(b.episodeNumber));
+
+      if (orderedEpisodes.isNotEmpty) {
+        for (final ep in orderedEpisodes) {
+          final release = swEvaluateEpisodeRelease(
+            seasonNumber: season.seasonNumber,
+            episodeNumber: ep.episodeNumber,
+            episodeAirDate: ep.airDate,
+            seasonAirDate: season.airDate,
+            showReleaseDate: effectiveShowReleaseDate,
+            showStatus: effectiveShowStatus,
+            lastEpisodeToAir: lastEpisodeToAir,
+            nextEpisodeToAir: nextEpisodeToAir,
+            hasDetailedAirDate: hasDetailed,
+            now: now,
+          );
+          if (release.isUnreleased) {
+            recordUpcoming(season.seasonNumber, ep.episodeNumber, release);
+            continue;
+          }
+          if (useImportedSkip) {
+            if (remainingToSkip > 0) {
+              remainingToSkip--;
+              continue;
+            }
+          } else if (item?.isEpisodeWatched(
+                  season.seasonNumber, ep.episodeNumber) ??
+              false) {
+            continue;
+          }
+          return NextEpisodeResolution(
+            season: season.seasonNumber,
+            episode: ep.episodeNumber,
+            details: ep,
+            hasUpcomingEpisode: hasUpcoming,
+            nextAirDate: nextAirDate,
+            nextAirDaysUntil: nextAirDaysUntil,
+            upcomingSeason: upcomingSeason,
+            upcomingEpisode: upcomingEpisode,
+          );
+        }
+      } else {
+        for (var epNum = 1; epNum <= season.episodeCount; epNum++) {
+          final release = swEvaluateEpisodeRelease(
+            seasonNumber: season.seasonNumber,
+            episodeNumber: epNum,
+            seasonAirDate: season.airDate,
+            showReleaseDate: effectiveShowReleaseDate,
+            showStatus: effectiveShowStatus,
+            lastEpisodeToAir: lastEpisodeToAir,
+            nextEpisodeToAir: nextEpisodeToAir,
+            now: now,
+          );
+          if (release.isUnreleased) {
+            recordUpcoming(season.seasonNumber, epNum, release);
+            continue;
+          }
+          if (useImportedSkip) {
+            if (remainingToSkip > 0) {
+              remainingToSkip--;
+              continue;
+            }
+          } else if (item?.isEpisodeWatched(season.seasonNumber, epNum) ??
+              false) {
+            continue;
+          }
+          return NextEpisodeResolution(
+            season: season.seasonNumber,
+            episode: epNum,
+            hasUpcomingEpisode: hasUpcoming,
+            nextAirDate: nextAirDate,
+            nextAirDaysUntil: nextAirDaysUntil,
+            upcomingSeason: upcomingSeason,
+            upcomingEpisode: upcomingEpisode,
+          );
+        }
+      }
+    }
+
+    return NextEpisodeResolution(
+      hasUpcomingEpisode: hasUpcoming,
+      nextAirDate: nextAirDate,
+      nextAirDaysUntil: nextAirDaysUntil,
+      upcomingSeason: upcomingSeason,
+      upcomingEpisode: upcomingEpisode,
+    );
+  }
+
+  /// Texto de progresso formatado (ex: "T02 | E05", "Continua...", "Tudo assistido").
   String get progressText {
     if (!isTvShow) return '';
+    if (isCompleted) {
+      return isInProduction ? 'Continua...' : 'Tudo assistido';
+    }
     if (!hasStarted) return 'Não iniciado';
     final (s, e) = nextEpisodeToWatch;
     return 'T${s.toString().padLeft(2, '0')} | E${e.toString().padLeft(2, '0')}';

@@ -15,6 +15,7 @@ import 'package:safe_watch/features/profile/models/user_profile_model.dart';
 import 'package:safe_watch/features/search/models/media_model.dart';
 import 'package:safe_watch/features/watched_list/controllers/watched_list_controller.dart';
 import 'package:safe_watch/features/watched_list/models/watched_item_model.dart';
+import 'package:safe_watch/shared/widgets/sw_brand_widgets.dart';
 import 'package:safe_watch/shared/widgets/sw_media_widgets.dart';
 
 // ============================================================================
@@ -52,13 +53,6 @@ class ProfileTemplate extends ConsumerWidget {
         padding: EdgeInsets.zero,
         children: [
           _ProfileHeader(profile: profile, coverUrl: coverUrl),
-          _CountersRow(
-            counters: [
-              (profile.followingCount, 'seguindo'),
-              (profile.followersCount, profile.followersCount == 1 ? 'seguidor' : 'seguidores'),
-              (profile.commentsCount, profile.commentsCount == 1 ? 'comentário' : 'comentários'),
-            ],
-          ),
 
           // ── Estatísticas ─────────────────────────────────────
           SwSectionHeader(
@@ -144,9 +138,16 @@ class ProfileTemplate extends ConsumerWidget {
 
           const SizedBox(height: SwSpacing.xl),
           const Center(
-            child: Text(
-              'Safe Watch v1.0.0',
-              style: TextStyle(color: SwNeutralColors.gray700, fontSize: 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SwBrandWordmark(height: 18),
+                SizedBox(height: 4),
+                Text(
+                  'v1.0.0',
+                  style: TextStyle(color: SwNeutralColors.gray600, fontSize: 12),
+                ),
+              ],
             ),
           ),
           const SizedBox(height: SwSpacing.lg),
@@ -183,7 +184,7 @@ class _ProfileHeader extends ConsumerWidget {
                 gradient: LinearGradient(
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
-                  colors: [Color(0xFF2B3442), Color(0xFF0B0D12)],
+                  colors: [Color(0xFF0E3A58), Color(0xFF070D14)],
                 ),
               ),
             ),
@@ -212,7 +213,7 @@ class _ProfileHeader extends ConsumerWidget {
                     visualDensity: VisualDensity.compact,
                     icon: const Icon(
                       Icons.notifications_none,
-                      color: SwNeutralColors.black,
+                      color: Color(0xFF05131E),
                     ),
                     onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(
@@ -310,51 +311,6 @@ class _ProfileHeader extends ConsumerWidget {
               ],
             ),
           ),
-        ],
-      ),
-    );
-  }
-}
-
-class _CountersRow extends StatelessWidget {
-  const _CountersRow({required this.counters});
-  final List<(int, String)> counters;
-
-  @override
-  Widget build(BuildContext context) {
-    const border = BorderSide(color: SwSurfaceColors.divider);
-    return Container(
-      height: 76,
-      decoration: const BoxDecoration(border: Border(top: border, bottom: border)),
-      child: Row(
-        children: [
-          for (var i = 0; i < counters.length; i++) ...[
-            if (i > 0)
-              const VerticalDivider(width: 1, color: SwSurfaceColors.divider),
-            Expanded(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text(
-                    '${counters[i].$1}',
-                    style: const TextStyle(
-                      color: SwNeutralColors.white,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    counters[i].$2,
-                    style: const TextStyle(
-                      color: SwNeutralColors.gray300,
-                      fontSize: 14,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
         ],
       ),
     );
@@ -777,11 +733,7 @@ void _showProfileMenuSheet(
                 context: context,
                 applicationName: 'Safe Watch',
                 applicationVersion: '1.0.0',
-                applicationIcon: const Icon(
-                  Icons.movie_filter_outlined,
-                  size: 48,
-                  color: SwBrandColors.primary,
-                ),
+                applicationIcon: const SwBrandIcon(size: 48),
                 children: const [
                   Text(
                     'Safe Watch — seu tracker pessoal inspirado no TV Time.\n\n'

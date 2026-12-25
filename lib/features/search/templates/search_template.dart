@@ -7,6 +7,7 @@ import 'package:safe_watch/core/theme/theme.dart';
 import 'package:safe_watch/features/search/controllers/search_controller.dart';
 import 'package:safe_watch/features/search/models/media_model.dart';
 import 'package:safe_watch/features/watched_list/controllers/watched_list_controller.dart';
+import 'package:safe_watch/features/watched_list/models/watched_item_model.dart';
 import 'package:safe_watch/shared/widgets/sw_media_widgets.dart';
 
 // ============================================================================
@@ -269,7 +270,8 @@ class _FeedCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final inList = _isInList(ref, media);
+    final existing = _findInList(ref, media);
+    final inList = existing != null;
     final imageUrl =
         media.fullBackdropUrl.isNotEmpty ? media.fullBackdropUrl : media.fullPosterUrl;
 
@@ -305,7 +307,8 @@ class _FeedCard extends ConsumerWidget {
                         right: SwSpacing.sm,
                         child: _AddButton(
                           added: inList,
-                          onPressed: inList ? null : () => _addToList(context, ref, media),
+                          onPressed: () =>
+                              _toggleInList(context, ref, media, existing),
                         ),
                       ),
                       Positioned(
@@ -381,7 +384,7 @@ class _AddButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Tooltip(
-      message: added ? 'Já está na sua lista' : 'Adicionar à lista',
+      message: added ? 'Remover da lista' : 'Adicionar à lista',
       child: Material(
         color: added ? SwBrandColors.primary : const Color(0x99000000),
         shape: RoundedRectangleBorder(
@@ -516,7 +519,8 @@ class _SearchResultRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final inList = _isInList(ref, media);
+    final existing = _findInList(ref, media);
+    final inList = existing != null;
 
     return InkWell(
       onTap: () => openMediaDetail(context, media),
@@ -583,7 +587,7 @@ class _SearchResultRow extends ConsumerWidget {
             const SizedBox(width: SwSpacing.xs),
             _AddButton(
               added: inList,
-              onPressed: inList ? null : () => _addToList(context, ref, media),
+              onPressed: () => _toggleInList(context, ref, media, existing),
             ),
           ],
         ),
@@ -596,19 +600,89 @@ class _SearchResultRow extends ConsumerWidget {
 // Helpers
 // ============================================================================
 
-/// Se a mídia já está na lista do usuário.
-bool _isInList(WidgetRef ref, MediaModel media) {
+/// Busca a mídia na biblioteca do usuário (ou `null` se não estiver).
+WatchedItemModel? _findInList(WidgetRef ref, MediaModel media) {
   final items = ref.watch(watchedListControllerProvider).valueOrNull ?? const [];
-  return items.any((i) => i.mediaId == media.id && i.mediaType == media.mediaType);
+  for (final item in items) {
+    if (item.mediaId == media.id && item.mediaType == media.mediaType) {
+      return item;
+    }
+  }
+  return null;
 }
 
-/// Adiciona à lista (Template → WatchedListController → Repository).
-void _addToList(BuildContext context, WidgetRef ref, MediaModel media) {
-  ref.read(watchedListControllerProvider.notifier).addToWatched(media);
-  ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(
-      content: Text('"${media.title}" adicionado à sua lista!'),
-      duration: const Duration(seconds: 2),
-    ),
-  );
+/// Alterna inclusão/remoção da mídia na lista a partir do botão "+" / "✓".
+Future<void> _toggleInList(
+  BuildContext context,
+  WidgetRef ref,
+  MediaModel media,
+  WatchedItemModel? existing,
+) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final notifier = ref.read(watchedListControllerProvider.notifier);
+
+  if (existing == null) {
+    final added = await notifier.addToWatched(media);
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text('"${media.title}" adicionado à sua lista!'),
+          duration: const Duration(seconds: 3),
+          action: SnackBarAction(
+            label: 'DESFAZER',
+            textColor: SwBrandColors.primary,
+            onPressed: () => notifier.removeFromWatched(added.id),
+          ),
+        ),
+      );
+    return;
+  }
+
+  final hasProgress = existing.isTvShow
+      ? existing.hasStarted
+      : existing.status == WatchedStatus.watched;
+  if (hasProgress) {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Remover "${media.title}" da lista?'),
+        content: const Text(
+          'Você já tem progresso salvo neste título. Deseja removê-lo da sua lista?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('CANCELAR'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: SwSupportColors.error,
+              foregroundColor: SwNeutralColors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('REMOVER'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+  }
+
+  await notifier.removeFromWatched(existing.id);
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        content: Text('"${media.title}" removido da lista'),
+        duration: const Duration(seconds: 3),
+        action: hasProgress
+            ? null
+            : SnackBarAction(
+                label: 'DESFAZER',
+                textColor: SwBrandColors.primary,
+                onPressed: () => notifier.addToWatched(media),
+              ),
+      ),
+    );
 }
