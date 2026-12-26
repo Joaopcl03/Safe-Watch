@@ -21,6 +21,11 @@ abstract final class EnvConfig {
   /// Obter em: https://www.themoviedb.org/settings/api
   static const String tmdbApiKey = String.fromEnvironment('TMDB_API_KEY');
 
+  /// Google OAuth Client ID para iOS (formato `xxxx.apps.googleusercontent.com`).
+  /// Injetado via `--dart-define=IOS_GOOGLE_CLIENT_ID=...` junto ao Info.plist.
+  static const String iosGoogleClientId =
+      String.fromEnvironment('IOS_GOOGLE_CLIENT_ID');
+
   /// Trakt.tv Client ID (usada como trakt-api-key header).
   /// Criar app em: https://trakt.tv/oauth/applications/new
   static const String traktClientId = String.fromEnvironment('TRAKT_CLIENT_ID');

@@ -335,6 +335,7 @@ class GoogleDriveSyncController extends Notifier<GoogleDriveSyncState> {
       await ref.read(customListsControllerProvider.notifier).reload();
       await ref.read(userProfileControllerProvider.notifier).reload();
       await ref.read(readingLibraryControllerProvider.notifier).reload();
+      await ref.read(customMangaSourcesProvider.notifier).reload();
 
       final nowUtc = backup.modifiedTime?.toUtc() ?? DateTime.now().toUtc();
       final prefs = await SharedPreferences.getInstance();
@@ -399,6 +400,7 @@ class GoogleDriveSyncController extends Notifier<GoogleDriveSyncState> {
     await ref.read(customListsControllerProvider.notifier).reload();
     await ref.read(userProfileControllerProvider.notifier).reload();
     await ref.read(readingLibraryControllerProvider.notifier).reload();
+    await ref.read(customMangaSourcesProvider.notifier).reload();
     state = const GoogleDriveSyncState();
   }
 
@@ -406,6 +408,10 @@ class GoogleDriveSyncController extends Notifier<GoogleDriveSyncState> {
 
   static String _friendlyError(Object e) {
     final msg = e.toString();
+    if (msg.contains('IOS_GOOGLE_CLIENT_ID_MISSING')) {
+      return 'Login Google no iOS ainda não configurado neste build. '
+          'Adicione o secret IOS_GOOGLE_CLIENT_ID no GitHub Actions e gere um novo IPA.';
+    }
     if (msg.contains('ApiException: 10') || msg.contains('DEVELOPER_ERROR')) {
       return 'OAuth Android não autorizado (erro 10). '
           'Verifique o pacote com.safewatch.safe_watch e o SHA-1 no Google Cloud Console.';

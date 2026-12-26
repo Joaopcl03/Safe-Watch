@@ -27,6 +27,7 @@ abstract final class SwRoutes {
   static const String series = '/series';
   static const String movies = '/movies';
   static const String reading = '/reading';
+  static const String readingPrivate = '/reading-private';
   static const String search = '/search';
   static const String profile = '/profile';
   static const String mediaDetail = '/media-detail';
@@ -62,6 +63,12 @@ GoRouter createAppRouter({String initialLocation = SwRoutes.login}) {
           final media = state.extra as MediaModel;
           return MediaDetailTemplate(media: media);
         },
+      ),
+      GoRoute(
+        path: SwRoutes.readingPrivate,
+        name: 'reading-private',
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) => const PrivateReadingTemplate(),
       ),
       GoRoute(
         path: SwRoutes.mangaDetail,

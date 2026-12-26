@@ -16,6 +16,7 @@ abstract interface class MangaSourceInterface {
     String query, {
     String? originalLanguageFilter,
     bool allowErotica = false,
+    bool adultOnly = false,
     String preferredLanguage = 'both',
     int limit = 20,
   });
@@ -23,6 +24,7 @@ abstract interface class MangaSourceInterface {
   Future<List<MangaModel>> getPopular({
     List<String>? originalLanguages,
     bool allowErotica = false,
+    bool adultOnly = false,
     String preferredLanguage = 'both',
     String orderField = 'followedCount',
     int limit = 18,

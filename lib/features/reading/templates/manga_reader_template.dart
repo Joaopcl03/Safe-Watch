@@ -43,6 +43,8 @@ class MangaReaderTemplate extends ConsumerStatefulWidget {
 }
 
 class _MangaReaderTemplateState extends ConsumerState<MangaReaderTemplate> {
+  static const double _kPlaceholderHeight = 240;
+
   late int _chapterIndex;
   late MangaReadingMode _mode;
   late bool _dataSaver;
@@ -52,6 +54,9 @@ class _MangaReaderTemplateState extends ConsumerState<MangaReaderTemplate> {
   MangaChapterPages? _pages;
   List<String> _urls = const [];
   int _currentPage = 0;
+  final Set<int> _failedPages = <int>{};
+  final Set<int> _loadedPages = <int>{};
+  int _retryGeneration = 0;
 
   final ScrollController _webtoonCtrl = ScrollController();
   late PageController _pageCtrl;
@@ -101,8 +106,12 @@ class _MangaReaderTemplateState extends ConsumerState<MangaReaderTemplate> {
       _loading = true;
       _error = null;
       _currentPage = 0;
+      _failedPages.clear();
+      _loadedPages.clear();
+      _retryGeneration++;
     });
     if (_webtoonCtrl.hasClients) _webtoonCtrl.jumpTo(0);
+    if (_pageCtrl.hasClients) _pageCtrl.jumpToPage(0);
 
     try {
       final pages = await ref
@@ -119,10 +128,14 @@ class _MangaReaderTemplateState extends ConsumerState<MangaReaderTemplate> {
         }
       });
 
-      // Salva o capítulo atual como último lido/em leitura.
-      await ref
-          .read(readingLibraryControllerProvider.notifier)
-          .markChapterRead(widget.args.manga, _chapter);
+      // Salva o capítulo atual como último lido/em leitura sem falhar o leitor.
+      if (urls.isNotEmpty) {
+        try {
+          await ref
+              .read(readingLibraryControllerProvider.notifier)
+              .markChapterRead(widget.args.manga, _chapter);
+        } catch (_) {}
+      }
     } catch (_) {
       if (!mounted) return;
       setState(() {
@@ -250,6 +263,88 @@ class _MangaReaderTemplateState extends ConsumerState<MangaReaderTemplate> {
               ),
             ),
 
+          // Aviso não bloqueante quando as imagens do capítulo estão indisponíveis na fonte
+          if (_urls.isNotEmpty &&
+              _loadedPages.isEmpty &&
+              _failedPages.length >= (_urls.length >= 3 ? 3 : _urls.length))
+            Positioned(
+              top: MediaQuery.paddingOf(context).top + 64,
+              left: 12,
+              right: 12,
+              child: Material(
+                color: SwSurfaceColors.cardElevated.withValues(alpha: 0.96),
+                borderRadius: BorderRadius.circular(10),
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: SwBrandColors.upToDateAmber.withValues(alpha: 0.55),
+                    ),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Row(
+                        children: [
+                          Icon(
+                            Icons.broken_image_outlined,
+                            size: 18,
+                            color: SwBrandColors.upToDateAmber,
+                          ),
+                          SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'As imagens deste capítulo estão indisponíveis no servidor externo.',
+                              style: TextStyle(
+                                color: SwNeutralColors.white,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          OutlinedButton(
+                            style: OutlinedButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            onPressed: _loadChapter,
+                            child: const Text(
+                              'Tentar novamente',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                          ),
+                          if (_hasNext)
+                            ElevatedButton(
+                              style: ElevatedButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                backgroundColor: SwBrandColors.primary,
+                                foregroundColor: const Color(0xFF05131E),
+                              ),
+                              onPressed: () => _goToChapter(_chapterIndex + 1),
+                              child: Text(
+                                'Ir para Cap. ${widget.args.chaptersAsc[_chapterIndex + 1].shortLabel}',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+
           // Barra inferior
           if (_showHud && _urls.isNotEmpty)
             Positioned(
@@ -291,12 +386,14 @@ class _MangaReaderTemplateState extends ConsumerState<MangaReaderTemplate> {
                                     final target = val.round();
                                     setState(() => _currentPage = target);
                                     if (_mode == MangaReadingMode.webtoon) {
-                                      final max =
-                                          _webtoonCtrl.position.maxScrollExtent;
-                                      _webtoonCtrl.jumpTo(
-                                        (target / (_urls.length - 1)) * max,
-                                      );
-                                    } else {
+                                      if (_webtoonCtrl.hasClients) {
+                                        final max = _webtoonCtrl
+                                            .position.maxScrollExtent;
+                                        _webtoonCtrl.jumpTo(
+                                          (target / (_urls.length - 1)) * max,
+                                        );
+                                      }
+                                    } else if (_pageCtrl.hasClients) {
                                       _pageCtrl.jumpToPage(target);
                                     }
                                   },
@@ -378,13 +475,19 @@ class _MangaReaderTemplateState extends ConsumerState<MangaReaderTemplate> {
 
     if (_mode == MangaReadingMode.webtoon) {
       return ListView.builder(
+        key: ValueKey('webtoon_${_chapter.id}'),
         controller: _webtoonCtrl,
         padding: EdgeInsets.zero,
         itemCount: _urls.length + 1,
         itemBuilder: (context, index) {
           if (index == _urls.length) {
             return Container(
-              padding: const EdgeInsets.symmetric(vertical: 40, horizontal: 20),
+              padding: EdgeInsets.fromLTRB(
+                20,
+                32,
+                20,
+                MediaQuery.paddingOf(context).bottom + 148,
+              ),
               color: SwSurfaceColors.background,
               child: Column(
                 children: [
@@ -419,29 +522,7 @@ class _MangaReaderTemplateState extends ConsumerState<MangaReaderTemplate> {
             );
           }
 
-          return Image.network(
-            _urls[index],
-            fit: BoxFit.fitWidth,
-            headers: const {'User-Agent': 'SafeWatch/1.0'},
-            loadingBuilder: (context, child, progress) {
-              if (progress == null) return child;
-              return const SizedBox(
-                height: 360,
-                child: Center(
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-              );
-            },
-            errorBuilder: (_, __, ___) => const SizedBox(
-              height: 200,
-              child: Center(
-                child: Icon(
-                  Icons.broken_image_outlined,
-                  color: SwNeutralColors.gray600,
-                ),
-              ),
-            ),
-          );
+          return _buildWebtoonPage(index);
         },
       );
     }
@@ -458,7 +539,10 @@ class _MangaReaderTemplateState extends ConsumerState<MangaReaderTemplate> {
           child: Image.network(
             _urls[index],
             fit: BoxFit.contain,
-            headers: const {'User-Agent': 'SafeWatch/1.0'},
+            headers: {
+              'User-Agent': 'SafeWatch/1.0',
+              ...?_pages?.imageHeaders,
+            },
             loadingBuilder: (context, child, progress) => progress == null
                 ? child
                 : const Center(child: CircularProgressIndicator()),
@@ -472,6 +556,94 @@ class _MangaReaderTemplateState extends ConsumerState<MangaReaderTemplate> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildFailedPagePlaceholder(int index) {
+    return SizedBox(
+      height: _kPlaceholderHeight,
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.broken_image_outlined,
+              size: 32,
+              color: SwNeutralColors.gray600,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Página ${index + 1} indisponível na fonte',
+              style: const TextStyle(
+                color: SwNeutralColors.gray500,
+                fontSize: 12,
+              ),
+            ),
+            TextButton(
+              onPressed: () {
+                setState(() {
+                  _failedPages.remove(index);
+                  _retryGeneration++;
+                });
+              },
+              child: const Text(
+                'Tentar novamente',
+                style: TextStyle(fontSize: 12),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildWebtoonPage(int index) {
+    if (_failedPages.contains(index)) {
+      return _buildFailedPagePlaceholder(index);
+    }
+
+    final currentChapterId = _chapter.id;
+    return Image.network(
+      _urls[index],
+      key: ValueKey('${currentChapterId}_${index}_$_retryGeneration'),
+      fit: BoxFit.fitWidth,
+      headers: {
+        'User-Agent': 'SafeWatch/1.0',
+        ...?_pages?.imageHeaders,
+      },
+      frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+        if (frame != null && !_loadedPages.contains(index)) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted &&
+                _chapter.id == currentChapterId &&
+                _loadedPages.add(index)) {
+              setState(() {});
+            }
+          });
+        }
+        return child;
+      },
+      loadingBuilder: (context, child, progress) {
+        if (progress == null) return child;
+        return const SizedBox(
+          height: _kPlaceholderHeight,
+          child: Center(
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        );
+      },
+      errorBuilder: (_, __, ___) {
+        if (!_failedPages.contains(index)) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted &&
+                _chapter.id == currentChapterId &&
+                _failedPages.add(index)) {
+              setState(() {});
+            }
+          });
+        }
+        return _buildFailedPagePlaceholder(index);
+      },
     );
   }
 }

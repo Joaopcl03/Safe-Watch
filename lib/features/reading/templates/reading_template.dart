@@ -9,6 +9,7 @@ import 'package:safe_watch/features/reading/controllers/manga_discover_controlle
 import 'package:safe_watch/features/reading/controllers/reading_library_controller.dart';
 import 'package:safe_watch/features/reading/models/manga_model.dart';
 import 'package:safe_watch/features/reading/models/reading_item_model.dart';
+import 'package:safe_watch/features/reading/templates/manga_detail_template.dart';
 import 'package:safe_watch/shared/widgets/sw_brand_widgets.dart';
 import 'package:safe_watch/shared/widgets/sw_media_widgets.dart';
 
@@ -17,7 +18,139 @@ import 'package:safe_watch/shared/widgets/sw_media_widgets.dart';
 // ============================================================================
 
 void openMangaDetail(BuildContext context, MangaModel manga) {
-  context.push(SwRoutes.mangaDetail, extra: manga);
+  if (GoRouter.maybeOf(context) != null) {
+    context.push(SwRoutes.mangaDetail, extra: manga);
+  } else {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => MangaDetailTemplate(manga: manga),
+      ),
+    );
+  }
+}
+
+/// Abre o diálogo para cadastrar uma fonte personalizada compatível com
+/// WordPress / Madara (URL salva apenas localmente e no backup privado).
+Future<void> showAddCustomMangaSourceDialog(
+  BuildContext context,
+  WidgetRef ref, {
+  bool defaultPrivate = true,
+}) {
+  return showDialog<void>(
+    context: context,
+    builder: (_) => _AddCustomSourceDialog(defaultPrivate: defaultPrivate),
+  );
+}
+
+class _AddCustomSourceDialog extends ConsumerStatefulWidget {
+  const _AddCustomSourceDialog({required this.defaultPrivate});
+
+  final bool defaultPrivate;
+
+  @override
+  ConsumerState<_AddCustomSourceDialog> createState() =>
+      _AddCustomSourceDialogState();
+}
+
+class _AddCustomSourceDialogState
+    extends ConsumerState<_AddCustomSourceDialog> {
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _urlCtrl;
+  bool _isPtBr = true;
+  late bool _isPrivate;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameCtrl = TextEditingController();
+    _urlCtrl = TextEditingController();
+    _isPrivate = widget.defaultPrivate;
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _urlCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Adicionar fonte personalizada'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _nameCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Nome da fonte',
+                hintText: 'Ex.: Minha Fonte PT-BR',
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _urlCtrl,
+              keyboardType: TextInputType.url,
+              decoration: const InputDecoration(
+                labelText: 'URL do site (WordPress / Madara)',
+                hintText: 'https://exemplo.com',
+              ),
+            ),
+            const SizedBox(height: 8),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Idioma PT-BR'),
+              value: _isPtBr,
+              onChanged: (v) => setState(() => _isPtBr = v),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Restrito à Área Privada'),
+              value: _isPrivate,
+              onChanged: (v) => setState(() => _isPrivate = v),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('CANCELAR'),
+        ),
+        ElevatedButton(
+          onPressed: () async {
+            final messenger = ScaffoldMessenger.of(context);
+            final saved = await ref
+                .read(customMangaSourcesProvider.notifier)
+                .addSource(
+                  name: _nameCtrl.text,
+                  baseUrl: _urlCtrl.text,
+                  isPtBr: _isPtBr,
+                  isPrivate: _isPrivate,
+                );
+            if (!mounted) return;
+            if (saved == null) {
+              messenger.showSnackBar(
+                const SnackBar(
+                  content: Text(
+                    'Informe uma URL válida (ex.: https://exemplo.com).',
+                  ),
+                ),
+              );
+              return;
+            }
+            Navigator.of(this.context).pop();
+            messenger.showSnackBar(
+              SnackBar(content: Text('Fonte "${saved.name}" adicionada!')),
+            );
+          },
+          child: const Text('SALVAR'),
+        ),
+      ],
+    );
+  }
 }
 
 /// Remove obras que já estão na biblioteca do usuário (por `(sourceId, id)`
@@ -32,7 +165,10 @@ List<MangaModel> swFilterOutAddedManga(
         (manga) => !library.any(
           (i) =>
               (i.sourceId == manga.sourceId && i.mangaId == manga.id) ||
-              areSameMangaTitle(i.title, manga.title),
+              matchesAnyMangaTitle(
+                i.allTitles,
+                [manga.title, ...manga.altTitles],
+              ),
         ),
       )
       .toList();
@@ -50,17 +186,43 @@ class ReadingTemplate extends StatelessWidget {
           bottom: false,
           child: Column(
             children: [
-              const SizedBox(
+              SizedBox(
                 height: 36,
-                child: Center(
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      SwBrandIcon(size: 22),
-                      SizedBox(width: 8),
-                      SwBrandWordmark(height: 18),
-                    ],
-                  ),
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SwBrandIcon(size: 22),
+                        SizedBox(width: 8),
+                        SwBrandWordmark(height: 18),
+                      ],
+                    ),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: IconButton(
+                        tooltip: 'Área privada',
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(
+                          Icons.lock_outline_rounded,
+                          size: 18,
+                          color: SwNeutralColors.gray600,
+                        ),
+                        onPressed: () {
+                          if (GoRouter.maybeOf(context) != null) {
+                            context.push(SwRoutes.readingPrivate);
+                          } else {
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => const PrivateReadingTemplate(),
+                              ),
+                            );
+                          }
+                        },
+                      ),
+                    ),
+                  ],
                 ),
               ),
               const TabBar(
@@ -93,7 +255,9 @@ class ReadingTemplate extends StatelessWidget {
 enum _LibrarySort { lastRead, alphabetical, updated }
 
 class _ReadingLibraryTab extends ConsumerStatefulWidget {
-  const _ReadingLibraryTab();
+  const _ReadingLibraryTab({this.adultOnly = false});
+
+  final bool adultOnly;
 
   @override
   ConsumerState<_ReadingLibraryTab> createState() => _ReadingLibraryTabState();
@@ -152,6 +316,67 @@ class _ReadingLibraryTabState extends ConsumerState<_ReadingLibraryTab>
         });
     }
     return out;
+  }
+
+  Future<void> _showMergeDialog(ReadingItemModel source) async {
+    final all = ref.read(readingLibraryControllerProvider).valueOrNull ?? const [];
+    final candidates = all
+        .where((i) => i.id != source.id && i.isAdult == widget.adultOnly)
+        .toList();
+    if (candidates.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Não há outra obra nesta seção para mesclar.')),
+      );
+      return;
+    }
+
+    final target = await showDialog<ReadingItemModel>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Mesclar "${source.title}" com:'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: ListView.builder(
+            shrinkWrap: true,
+            itemCount: candidates.length,
+            itemBuilder: (_, idx) {
+              final cand = candidates[idx];
+              return ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  cand.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(
+                  '${cand.isPtBrAvailable ? 'PT-BR' : 'EN/Outro'} • ${cand.sourceDisplayName}',
+                  style: const TextStyle(
+                    color: SwNeutralColors.gray400,
+                    fontSize: 11,
+                  ),
+                ),
+                onTap: () => Navigator.pop(ctx, cand),
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('CANCELAR'),
+          ),
+        ],
+      ),
+    );
+
+    if (target == null || !mounted) return;
+    await ref
+        .read(readingLibraryControllerProvider.notifier)
+        .mergeItemsById(source.id, target.id);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Obras mescladas: "${target.title}"')),
+    );
   }
 
   void _showItemSheet(ReadingItemModel item) {
@@ -231,6 +456,34 @@ class _ReadingLibraryTabState extends ConsumerState<_ReadingLibraryTab>
               const Divider(height: 1),
               ListTile(
                 leading: const Icon(
+                  Icons.merge_type_rounded,
+                  color: SwNeutralColors.gray400,
+                ),
+                title: const Text('Mesclar com outra obra'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _showMergeDialog(item);
+                },
+              ),
+              ListTile(
+                leading: Icon(
+                  item.isAdult
+                      ? Icons.lock_open_rounded
+                      : Icons.lock_outline_rounded,
+                  color: SwNeutralColors.gray400,
+                ),
+                title: Text(
+                  item.isAdult
+                      ? 'Mover para biblioteca principal'
+                      : 'Mover para área privada',
+                ),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  notifier.setAdultFlag(item.id, !item.isAdult);
+                },
+              ),
+              ListTile(
+                leading: const Icon(
                   Icons.delete_outline,
                   color: SwSupportColors.error,
                 ),
@@ -261,14 +514,22 @@ class _ReadingLibraryTabState extends ConsumerState<_ReadingLibraryTab>
         error: err,
         onRetry: () => ref.invalidate(readingLibraryControllerProvider),
       ),
-      data: (all) {
+      data: (rawAll) {
+        final all = rawAll
+            .where((i) => widget.adultOnly ? i.isAdult : !i.isAdult)
+            .toList();
         if (all.isEmpty) {
           return SwEmptyState(
-            icon: Icons.menu_book_outlined,
-            message:
-                'Sua biblioteca de mangás e manhwas está vazia.\nExplore o catálogo gratuito do MangaDex na aba DESCOBRIR!',
-            actionLabel: 'DESCOBRIR',
-            onAction: () => DefaultTabController.of(context).animateTo(1),
+            icon: widget.adultOnly
+                ? Icons.lock_outline_rounded
+                : Icons.menu_book_outlined,
+            message: widget.adultOnly
+                ? 'Nenhuma obra na área privada ainda.\nUse "Descobrir" acima para adicionar.'
+                : 'Sua biblioteca de mangás e manhwas está vazia.\nExplore o catálogo gratuito do MangaDex na aba DESCOBRIR!',
+            actionLabel: widget.adultOnly ? null : 'DESCOBRIR',
+            onAction: widget.adultOnly
+                ? null
+                : () => DefaultTabController.of(context).animateTo(1),
           );
         }
 
@@ -621,7 +882,9 @@ class _ReadingLibraryCard extends StatelessWidget {
 // ============================================================================
 
 class _MangaDiscoverTab extends ConsumerStatefulWidget {
-  const _MangaDiscoverTab();
+  const _MangaDiscoverTab({this.adultOnly = false});
+
+  final bool adultOnly;
 
   @override
   ConsumerState<_MangaDiscoverTab> createState() => _MangaDiscoverTabState();
@@ -643,13 +906,24 @@ class _MangaDiscoverTabState extends ConsumerState<_MangaDiscoverTab>
     super.dispose();
   }
 
+  void _runSearch(String query, {String? lang}) {
+    if (widget.adultOnly) {
+      ref.read(adultMangaSearchControllerProvider.notifier).search(
+            query,
+            originalLanguageFilter: lang ?? _origLangFilter,
+          );
+    } else {
+      ref.read(mangaSearchControllerProvider.notifier).search(
+            query,
+            originalLanguageFilter: lang ?? _origLangFilter,
+          );
+    }
+  }
+
   void _onQueryChanged(String value) {
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 420), () {
-      ref.read(mangaSearchControllerProvider.notifier).search(
-            value,
-            originalLanguageFilter: _origLangFilter,
-          );
+      _runSearch(value);
     });
     setState(() {});
   }
@@ -657,10 +931,7 @@ class _MangaDiscoverTabState extends ConsumerState<_MangaDiscoverTab>
   void _setFilter(String? lang) {
     setState(() => _origLangFilter = lang);
     if (_searchCtrl.text.trim().isNotEmpty) {
-      ref.read(mangaSearchControllerProvider.notifier).search(
-            _searchCtrl.text,
-            originalLanguageFilter: lang,
-          );
+      _runSearch(_searchCtrl.text, lang: lang);
     }
   }
 
@@ -668,12 +939,36 @@ class _MangaDiscoverTabState extends ConsumerState<_MangaDiscoverTab>
   Widget build(BuildContext context) {
     super.build(context);
     final isSearching = _searchCtrl.text.trim().isNotEmpty;
-    final activeSourceId = ref.watch(activeDiscoverSourceIdProvider);
-    final sourceLabel = switch (activeSourceId) {
-      'mangalivre' => 'MangaLivre (PT-BR)',
-      'weebcentral' => 'WeebCentral (EN)',
-      _ => 'MangaDex',
-    };
+    final customSources = ref.watch(customMangaSourcesProvider);
+    final visibleCustomSources = widget.adultOnly
+        ? customSources
+        : customSources.where((c) => !c.isPrivate).toList();
+    final activeSourceId = widget.adultOnly
+        ? ref.watch(activeAdultDiscoverSourceIdProvider)
+        : ref.watch(activeDiscoverSourceIdProvider);
+
+    String resolveSourceLabel(String id) {
+      if (id.startsWith('custom:')) {
+        final rawId = id.substring('custom:'.length);
+        for (final c in customSources) {
+          if (c.id == rawId || c.sourceId == id) return c.name;
+        }
+        return 'Fonte externa';
+      }
+      return switch (id) {
+        'mangalivre' => 'MangaLivre (PT-BR)',
+        'weebcentral' => 'WeebCentral (EN)',
+        _ => 'MangaDex',
+      };
+    }
+
+    final sourceLabel = resolveSourceLabel(activeSourceId);
+    final sourceChips = <(String, String)>[
+      const ('mangadex', 'MangaDex'),
+      const ('mangalivre', 'MangaLivre (PT-BR)'),
+      const ('weebcentral', 'WeebCentral (EN)'),
+      for (final c in visibleCustomSources) (c.sourceId, c.name),
+    ];
 
     return Column(
       children: [
@@ -683,18 +978,26 @@ class _MangaDiscoverTabState extends ConsumerState<_MangaDiscoverTab>
             controller: _searchCtrl,
             onChanged: _onQueryChanged,
             textInputAction: TextInputAction.search,
-            onSubmitted: (v) => ref
-                .read(mangaSearchControllerProvider.notifier)
-                .search(v, originalLanguageFilter: _origLangFilter),
+            onSubmitted: (v) => _runSearch(v),
             decoration: InputDecoration(
-              hintText: 'Buscar em $sourceLabel...',
+              hintText: widget.adultOnly
+                  ? 'Buscar na área privada ($sourceLabel)...'
+                  : 'Buscar em $sourceLabel...',
               prefixIcon: const Icon(Icons.search),
               suffixIcon: isSearching
                   ? IconButton(
                       icon: const Icon(Icons.close),
                       onPressed: () {
                         _searchCtrl.clear();
-                        ref.read(mangaSearchControllerProvider.notifier).clear();
+                        if (widget.adultOnly) {
+                          ref
+                              .read(adultMangaSearchControllerProvider.notifier)
+                              .clear();
+                        } else {
+                          ref
+                              .read(mangaSearchControllerProvider.notifier)
+                              .clear();
+                        }
                         setState(() {});
                       },
                     )
@@ -708,25 +1011,45 @@ class _MangaDiscoverTabState extends ConsumerState<_MangaDiscoverTab>
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 12),
             children: [
-              for (final src in const [
-                ('mangadex', 'MangaDex'),
-                ('mangalivre', 'MangaLivre (PT-BR)'),
-                ('weebcentral', 'WeebCentral (EN)'),
-              ])
+              for (final src in sourceChips)
                 _StatusChip(
                   label: src.$2,
                   selected: activeSourceId == src.$1,
                   onTap: () {
                     if (activeSourceId == src.$1) return;
-                    ref.read(activeDiscoverSourceIdProvider.notifier).state =
-                        src.$1;
+                    if (widget.adultOnly) {
+                      ref
+                          .read(activeAdultDiscoverSourceIdProvider.notifier)
+                          .state = src.$1;
+                    } else {
+                      ref.read(activeDiscoverSourceIdProvider.notifier).state =
+                          src.$1;
+                    }
                     if (_searchCtrl.text.trim().isNotEmpty) {
-                      ref.read(mangaSearchControllerProvider.notifier).search(
-                            _searchCtrl.text,
-                            originalLanguageFilter: _origLangFilter,
-                          );
+                      _runSearch(_searchCtrl.text);
                     }
                   },
+                ),
+              if (widget.adultOnly)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ActionChip(
+                    avatar: const Icon(Icons.add, size: 15),
+                    label: const Text('Fonte'),
+                    visualDensity: VisualDensity.compact,
+                    backgroundColor: SwSurfaceColors.card,
+                    labelStyle: const TextStyle(
+                      color: SwBrandColors.primary,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                    ),
+                    shape: const StadiumBorder(),
+                    onPressed: () => showAddCustomMangaSourceDialog(
+                      context,
+                      ref,
+                      defaultPrivate: true,
+                    ),
+                  ),
                 ),
             ],
           ),
@@ -765,14 +1088,16 @@ class _MangaDiscoverTabState extends ConsumerState<_MangaDiscoverTab>
         Expanded(
           child: isSearching
               ? _buildSearchResults(sourceLabel)
-              : _buildDiscoverShelves(activeSourceId),
+              : _buildDiscoverShelves(activeSourceId, sourceLabel),
         ),
       ],
     );
   }
 
   Widget _buildSearchResults(String sourceLabel) {
-    final searchState = ref.watch(mangaSearchControllerProvider);
+    final searchState = widget.adultOnly
+        ? ref.watch(adultMangaSearchControllerProvider)
+        : ref.watch(mangaSearchControllerProvider);
     final libraryItems =
         ref.watch(readingLibraryControllerProvider).valueOrNull ?? const [];
 
@@ -780,9 +1105,7 @@ class _MangaDiscoverTabState extends ConsumerState<_MangaDiscoverTab>
       loading: () => const Center(child: CircularProgressIndicator()),
       error: (err, _) => SwErrorState(
         error: err,
-        onRetry: () => ref
-            .read(mangaSearchControllerProvider.notifier)
-            .search(_searchCtrl.text, originalLanguageFilter: _origLangFilter),
+        onRetry: () => _runSearch(_searchCtrl.text),
       ),
       data: (results) {
         if (results.isEmpty) {
@@ -796,31 +1119,47 @@ class _MangaDiscoverTabState extends ConsumerState<_MangaDiscoverTab>
           itemCount: results.length,
           separatorBuilder: (_, __) => const SizedBox(height: 10),
           itemBuilder: (context, index) {
-            final manga = results[index];
+            final rawManga = results[index];
+            final manga = (widget.adultOnly && !rawManga.isAdult)
+                ? rawManga.copyWith(contentRating: 'erotica')
+                : rawManga;
             final inLib = libraryItems.any(
               (i) =>
                   (i.sourceId == manga.sourceId && i.mangaId == manga.id) ||
-                  areSameMangaTitle(i.title, manga.title),
+                  matchesAnyMangaTitle(
+                    i.allTitles,
+                    [manga.title, ...manga.altTitles],
+                  ),
             );
-            return _MangaSearchTile(manga: manga, inLibrary: inLib);
+            return _MangaSearchTile(
+              manga: manga,
+              inLibrary: inLib,
+              forceAdultOnSave: widget.adultOnly,
+            );
           },
         );
       },
     );
   }
 
-  Widget _buildDiscoverShelves(String activeSourceId) {
-    if (activeSourceId == 'mangalivre') {
+  Widget _buildDiscoverShelves(String activeSourceId, String sourceLabel) {
+    if (activeSourceId == 'mangalivre' || activeSourceId.startsWith('custom:')) {
       return ListView(
         padding: const EdgeInsets.only(bottom: 28),
         children: [
           _MangaShelf(
-            title: 'Catálogo MangaLivre (PT-BR)',
-            provider: popularManhwasProvider,
+            title: 'Catálogo $sourceLabel',
+            provider: widget.adultOnly
+                ? adultPopularManhwasProvider
+                : popularManhwasProvider,
+            forceAdultOnSave: widget.adultOnly,
           ),
           _MangaShelf(
-            title: 'Adicionados recentemente (PT-BR)',
-            provider: recentlyUpdatedMangaProvider,
+            title: 'Recentes ($sourceLabel)',
+            provider: widget.adultOnly
+                ? adultRecentlyUpdatedMangaProvider
+                : recentlyUpdatedMangaProvider,
+            forceAdultOnSave: widget.adultOnly,
           ),
         ],
       );
@@ -830,26 +1169,188 @@ class _MangaDiscoverTabState extends ConsumerState<_MangaDiscoverTab>
       children: [
         _MangaShelf(
           title: 'Manhwas em alta',
-          provider: popularManhwasProvider,
+          provider: widget.adultOnly
+              ? adultPopularManhwasProvider
+              : popularManhwasProvider,
+          forceAdultOnSave: widget.adultOnly,
         ),
         _MangaShelf(
           title: 'Mangás populares',
-          provider: popularMangasProvider,
+          provider: widget.adultOnly
+              ? adultPopularMangasProvider
+              : popularMangasProvider,
+          forceAdultOnSave: widget.adultOnly,
         ),
         _MangaShelf(
           title: 'Atualizados recentemente',
-          provider: recentlyUpdatedMangaProvider,
+          provider: widget.adultOnly
+              ? adultRecentlyUpdatedMangaProvider
+              : recentlyUpdatedMangaProvider,
+          forceAdultOnSave: widget.adultOnly,
         ),
       ],
     );
   }
 }
 
+// ============================================================================
+// Área Privada (acesso discreto pelo ícone de cadeado em Leitura)
+// ============================================================================
+
+class PrivateReadingTemplate extends ConsumerStatefulWidget {
+  const PrivateReadingTemplate({super.key});
+
+  @override
+  ConsumerState<PrivateReadingTemplate> createState() =>
+      _PrivateReadingTemplateState();
+}
+
+class _PrivateReadingTemplateState
+    extends ConsumerState<PrivateReadingTemplate> {
+  int _subTab = 0; // 0 = Biblioteca, 1 = Descobrir
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = ref.watch(readingSettingsProvider);
+    final allItems =
+        ref.watch(readingLibraryControllerProvider).valueOrNull ?? const [];
+    final privateCount = allItems.where((i) => i.isAdult).length;
+
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: SwSurfaceColors.background,
+        leading: IconButton(
+          icon: const Icon(Icons.chevron_left, size: 30),
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+        title: const Text(
+          'Área Privada',
+          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+        ),
+        actions: [
+          if (settings.allowErotica)
+            IconButton(
+              tooltip: 'Bloquear área privada',
+              icon: const Icon(
+                Icons.lock_outline_rounded,
+                size: 20,
+                color: SwNeutralColors.gray400,
+              ),
+              onPressed: () => ref
+                  .read(readingSettingsProvider.notifier)
+                  .setAllowErotica(false),
+            ),
+        ],
+      ),
+      body: !settings.allowErotica
+          ? Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(24),
+                child: Container(
+                  padding: const EdgeInsets.all(22),
+                  decoration: BoxDecoration(
+                    color: SwSurfaceColors.cardElevated,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: SwSurfaceColors.cardBorder),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.lock_outline_rounded,
+                        size: 44,
+                        color: SwNeutralColors.gray400,
+                      ),
+                      const SizedBox(height: 12),
+                      const Text(
+                        'Área Privada',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: SwNeutralColors.white,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      const Text(
+                        'Conteúdo maduro oculto da biblioteca principal.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: SwNeutralColors.gray400,
+                          fontSize: 13,
+                          height: 1.4,
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: SwBrandColors.primary,
+                            foregroundColor: const Color(0xFF05131E),
+                          ),
+                          onPressed: () => ref
+                              .read(readingSettingsProvider.notifier)
+                              .setAllowErotica(true),
+                          icon: const Icon(Icons.lock_open_rounded, size: 18),
+                          label: const Text(
+                            'Desbloquear',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            )
+          : Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 6, 12, 2),
+                  child: Row(
+                    children: [
+                      _StatusChip(
+                        label: 'Biblioteca ($privateCount)',
+                        selected: _subTab == 0,
+                        onTap: () => setState(() => _subTab = 0),
+                      ),
+                      _StatusChip(
+                        label: 'Descobrir',
+                        selected: _subTab == 1,
+                        onTap: () => setState(() => _subTab = 1),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: IndexedStack(
+                    index: _subTab,
+                    children: const [
+                      _ReadingLibraryTab(adultOnly: true),
+                      _MangaDiscoverTab(adultOnly: true),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+    );
+  }
+}
+
 class _MangaShelf extends ConsumerWidget {
-  const _MangaShelf({required this.title, required this.provider});
+  const _MangaShelf({
+    required this.title,
+    required this.provider,
+    this.forceAdultOnSave = false,
+  });
 
   final String title;
   final FutureProvider<List<MangaModel>> provider;
+  final bool forceAdultOnSave;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -950,6 +1451,7 @@ class _MangaShelf extends ConsumerWidget {
                                 child: _QuickSaveMangaButton(
                                   manga: manga,
                                   saved: false,
+                                  forceAdultOnSave: forceAdultOnSave,
                                 ),
                               ),
                             ],
@@ -980,10 +1482,15 @@ class _MangaShelf extends ConsumerWidget {
 }
 
 class _MangaSearchTile extends ConsumerWidget {
-  const _MangaSearchTile({required this.manga, required this.inLibrary});
+  const _MangaSearchTile({
+    required this.manga,
+    required this.inLibrary,
+    this.forceAdultOnSave = false,
+  });
 
   final MangaModel manga;
   final bool inLibrary;
+  final bool forceAdultOnSave;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1052,7 +1559,12 @@ class _MangaSearchTile extends ConsumerWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              _QuickSaveMangaButton(manga: manga, saved: inLibrary, size: 32),
+              _QuickSaveMangaButton(
+                manga: manga,
+                saved: inLibrary,
+                size: 32,
+                forceAdultOnSave: forceAdultOnSave,
+              ),
             ],
           ),
         ),
@@ -1066,11 +1578,13 @@ class _QuickSaveMangaButton extends ConsumerWidget {
     required this.manga,
     required this.saved,
     this.size = 26,
+    this.forceAdultOnSave = false,
   });
 
   final MangaModel manga;
   final bool saved;
   final double size;
+  final bool forceAdultOnSave;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1102,12 +1616,19 @@ class _QuickSaveMangaButton extends ConsumerWidget {
                 ),
               );
           } else {
-            await notifier.saveToLibrary(manga);
+            final toSave = (forceAdultOnSave && !manga.isAdult)
+                ? manga.copyWith(contentRating: 'erotica')
+                : manga;
+            await notifier.saveToLibrary(toSave);
             messenger
               ..hideCurrentSnackBar()
               ..showSnackBar(
                 SnackBar(
-                  content: Text('"${manga.title}" adicionado à biblioteca!'),
+                  content: Text(
+                    toSave.isAdult
+                        ? '"${manga.title}" salvo na área privada'
+                        : '"${manga.title}" adicionado à biblioteca!',
+                  ),
                 ),
               );
           }

@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:safe_watch/features/profile/models/custom_list_model.dart';
 import 'package:safe_watch/features/profile/models/user_profile_model.dart';
 import 'package:safe_watch/features/reading/repositories/reading_library_repository.dart'
-    show kPrefsReadingLibraryKey;
+    show kPrefsReadingCustomSourcesKey, kPrefsReadingLibraryKey;
 import 'package:safe_watch/features/watched_list/models/watched_item_model.dart';
 import 'package:safe_watch/features/watched_list/repositories/watched_list_repository_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -232,6 +232,7 @@ class WatchedListRepository implements WatchedListRepositoryInterface {
     await prefs.remove(kPrefsLastDriveSyncKey);
     await prefs.remove(kPrefsLastLocalModKey);
     await prefs.remove(kPrefsReadingLibraryKey);
+    await prefs.remove(kPrefsReadingCustomSourcesKey);
     _itemsCache = [];
     _listsCache = [];
     _profileCache = _defaultProfile();
@@ -249,6 +250,13 @@ class WatchedListRepository implements WatchedListRepositoryInterface {
         readingList = jsonDecode(rawReading) as List<dynamic>;
       } catch (_) {}
     }
+    final rawCustomSources = prefs.getString(kPrefsReadingCustomSourcesKey);
+    List<dynamic> customSourcesList = const [];
+    if (rawCustomSources != null && rawCustomSources.isNotEmpty) {
+      try {
+        customSourcesList = jsonDecode(rawCustomSources) as List<dynamic>;
+      } catch (_) {}
+    }
     return jsonEncode({
       'version': 2,
       'exportedAt': DateTime.now().toUtc().toIso8601String(),
@@ -256,6 +264,7 @@ class WatchedListRepository implements WatchedListRepositoryInterface {
       'customLists': (_listsCache ?? const []).map((e) => e.toJson()).toList(),
       'items': (_itemsCache ?? const []).map((e) => e.toJson()).toList(),
       'readingLibrary': readingList,
+      'customReadingSources': customSourcesList,
     });
   }
 
@@ -279,6 +288,12 @@ class WatchedListRepository implements WatchedListRepositoryInterface {
       await prefs.setString(
         kPrefsReadingLibraryKey,
         jsonEncode(data['readingLibrary']),
+      );
+    }
+    if (data['customReadingSources'] is List<dynamic>) {
+      await prefs.setString(
+        kPrefsReadingCustomSourcesKey,
+        jsonEncode(data['customReadingSources']),
       );
     }
     _initialized = true;

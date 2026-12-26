@@ -26,6 +26,9 @@ class ReadingItemModel {
     this.author = '',
     this.description = '',
     this.tags = const [],
+    this.altTitles = const [],
+    this.preferredChapterSourceId = '',
+    this.preferredAltSearchTitle = '',
     this.publicationStatus = '',
     this.originalLanguage = 'ko',
     this.libraryStatus = MangaLibraryStatus.planToRead,
@@ -39,6 +42,7 @@ class ReadingItemModel {
     this.hasNewChapters = false,
     this.readingMode = MangaReadingMode.webtoon,
     this.hasPtBr,
+    this.isAdult = false,
     this.addedAt,
     this.lastReadAt,
   });
@@ -58,6 +62,7 @@ class ReadingItemModel {
       author: manga.author,
       description: manga.description,
       tags: manga.tags,
+      altTitles: manga.altTitles,
       publicationStatus: manga.status,
       originalLanguage: manga.originalLanguage,
       libraryStatus: status,
@@ -65,6 +70,7 @@ class ReadingItemModel {
       latestKnownChapter: manga.lastChapter,
       readingMode: manga.defaultReadingMode,
       hasPtBr: manga.hasPtBr ?? (manga.sourceId == 'mangalivre' ? true : null),
+      isAdult: manga.isAdult,
       addedAt: DateTime.now(),
     );
   }
@@ -83,6 +89,13 @@ class ReadingItemModel {
       tags: (json['tags'] as List<dynamic>? ?? const [])
           .map((e) => e.toString())
           .toList(),
+      altTitles: (json['altTitles'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+      preferredChapterSourceId:
+          (json['preferredChapterSourceId'] ?? '').toString(),
+      preferredAltSearchTitle:
+          (json['preferredAltSearchTitle'] ?? '').toString(),
       publicationStatus: (json['publicationStatus'] ?? '').toString(),
       originalLanguage: origLang,
       libraryStatus:
@@ -104,6 +117,7 @@ class ReadingItemModel {
         origLang: origLang,
       ),
       hasPtBr: json['hasPtBr'] as bool?,
+      isAdult: json['isAdult'] as bool? ?? false,
       addedAt: json['addedAt'] != null
           ? DateTime.tryParse(json['addedAt'].toString())
           : null,
@@ -122,7 +136,13 @@ class ReadingItemModel {
   final String author;
   final String description;
   final List<String> tags;
+  final List<String> altTitles;
+  final String preferredChapterSourceId;
+  final String preferredAltSearchTitle;
   final String publicationStatus;
+
+  /// Todos os nomes conhecidos da obra (título principal + alternativos).
+  List<String> get allTitles => [title, ...altTitles];
   final String originalLanguage;
   final MangaLibraryStatus libraryStatus;
   final bool isFavorite;
@@ -135,6 +155,7 @@ class ReadingItemModel {
   final bool hasNewChapters;
   final MangaReadingMode readingMode;
   final bool? hasPtBr;
+  final bool isAdult;
   final DateTime? addedAt;
   final DateTime? lastReadAt;
 
@@ -151,6 +172,7 @@ class ReadingItemModel {
         'mangalivre' => 'MangaLivre',
         'weebcentral' => 'WeebCentral',
         'consumet' => 'Consumet',
+        _ when sourceId.startsWith('custom:') => 'Fonte externa',
         _ => sourceId,
       };
 
@@ -183,8 +205,10 @@ class ReadingItemModel {
         status: publicationStatus,
         originalLanguage: originalLanguage,
         tags: tags.map(translateMangaTagToPtBr).toList(),
+        altTitles: altTitles,
         lastChapter: latestKnownChapter,
         hasPtBr: hasPtBr,
+        contentRating: isAdult ? 'erotica' : 'safe',
       );
 
   Map<String, dynamic> toJson() => {
@@ -197,6 +221,11 @@ class ReadingItemModel {
         'author': author,
         'description': description,
         'tags': tags,
+        if (altTitles.isNotEmpty) 'altTitles': altTitles,
+        if (preferredChapterSourceId.isNotEmpty)
+          'preferredChapterSourceId': preferredChapterSourceId,
+        if (preferredAltSearchTitle.isNotEmpty)
+          'preferredAltSearchTitle': preferredAltSearchTitle,
         'publicationStatus': publicationStatus,
         'originalLanguage': originalLanguage,
         'libraryStatus': libraryStatus.name,
@@ -210,6 +239,7 @@ class ReadingItemModel {
         'hasNewChapters': hasNewChapters,
         'readingMode': readingMode.name,
         if (hasPtBr != null) 'hasPtBr': hasPtBr,
+        if (isAdult) 'isAdult': true,
         'addedAt': addedAt?.toUtc().toIso8601String(),
         'lastReadAt': lastReadAt?.toUtc().toIso8601String(),
       };
@@ -221,6 +251,9 @@ class ReadingItemModel {
     String? author,
     String? description,
     List<String>? tags,
+    List<String>? altTitles,
+    String? preferredChapterSourceId,
+    String? preferredAltSearchTitle,
     String? publicationStatus,
     String? originalLanguage,
     MangaLibraryStatus? libraryStatus,
@@ -234,6 +267,7 @@ class ReadingItemModel {
     bool? hasNewChapters,
     MangaReadingMode? readingMode,
     bool? hasPtBr,
+    bool? isAdult,
     DateTime? addedAt,
     DateTime? lastReadAt,
   }) {
@@ -247,6 +281,11 @@ class ReadingItemModel {
       author: author ?? this.author,
       description: description ?? this.description,
       tags: tags ?? this.tags,
+      altTitles: altTitles ?? this.altTitles,
+      preferredChapterSourceId:
+          preferredChapterSourceId ?? this.preferredChapterSourceId,
+      preferredAltSearchTitle:
+          preferredAltSearchTitle ?? this.preferredAltSearchTitle,
       publicationStatus: publicationStatus ?? this.publicationStatus,
       originalLanguage: originalLanguage ?? this.originalLanguage,
       libraryStatus: libraryStatus ?? this.libraryStatus,
@@ -260,6 +299,7 @@ class ReadingItemModel {
       hasNewChapters: hasNewChapters ?? this.hasNewChapters,
       readingMode: readingMode ?? this.readingMode,
       hasPtBr: hasPtBr ?? this.hasPtBr,
+      isAdult: isAdult ?? this.isAdult,
       addedAt: addedAt ?? this.addedAt,
       lastReadAt: lastReadAt ?? this.lastReadAt,
     );
@@ -351,6 +391,119 @@ bool areSameMangaTitle(String a, String b) {
   return true;
 }
 
+/// Une duas listas de aliases removendo duplicatas normalizadas e excluindo
+/// o título principal.
+List<String> mergeAltTitles(
+  Iterable<String> first,
+  Iterable<String> second, {
+  String excludePrimary = '',
+}) {
+  final out = <String>[];
+  final seen = <String>{};
+  final excludeKey = normalizeMangaTitleKey(excludePrimary);
+  if (excludeKey.isNotEmpty) seen.add(excludeKey);
+  for (final raw in [...first, ...second]) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) continue;
+    final key = normalizeMangaTitleKey(trimmed);
+    if (key.isEmpty || !seen.add(key)) continue;
+    out.add(trimmed);
+  }
+  return out;
+}
+
+/// Verifica se existe qualquer correspondência equivalente entre dois conjuntos
+/// de títulos/aliases.
+bool matchesAnyMangaTitle(Iterable<String> a, Iterable<String> b) {
+  for (final ta in a) {
+    if (ta.trim().isEmpty) continue;
+    for (final tb in b) {
+      if (tb.trim().isEmpty) continue;
+      if (areSameMangaTitle(ta, tb)) return true;
+    }
+  }
+  return false;
+}
+
+const _kMatchStopWords = <String>{
+  'uma',
+  'uns',
+  'umas',
+  'com',
+  'que',
+  'para',
+  'por',
+  'dos',
+  'das',
+  'the',
+  'and',
+  'for',
+  'with',
+  'from',
+  'into',
+  'have',
+  'has',
+  'are',
+  'was',
+};
+
+/// Seleciona a melhor correspondência entre [results] e [targetTitle],
+/// comparando também `altTitles` e exigindo similaridade mínima para evitar
+/// retornar obras completamente diferentes.
+MangaModel? swPickBestMangaMatch(
+  List<MangaModel> results,
+  String targetTitle,
+) {
+  if (results.isEmpty) return null;
+  final normTarget = normalizeMangaTitleKey(targetTitle);
+  if (normTarget.isEmpty) return null;
+
+  final targetWords = normTarget
+      .split(' ')
+      .where((w) => w.length >= 3 && !_kMatchStopWords.contains(w))
+      .toSet();
+
+  MangaModel? best;
+  var bestScore = 0;
+
+  for (final candidate in results) {
+    final allNames = [candidate.title, ...candidate.altTitles];
+    for (final name in allNames) {
+      final normCand = normalizeMangaTitleKey(name);
+      if (normCand.isEmpty) continue;
+
+      var score = 0;
+      if (normCand == normTarget) {
+        score = 1000;
+      } else if (areSameMangaTitle(normCand, normTarget)) {
+        score = 800 - (normCand.length - normTarget.length).abs();
+      } else if (normCand.length >= 8 &&
+          normTarget.length >= 8 &&
+          (normCand.contains(normTarget) || normTarget.contains(normCand))) {
+        score = 500 - (normCand.length - normTarget.length).abs();
+      } else if (targetWords.isNotEmpty) {
+        final candWords = normCand
+            .split(' ')
+            .where((w) => w.length >= 3 && !_kMatchStopWords.contains(w))
+            .toSet();
+        final overlap = targetWords.intersection(candWords).length;
+        final ratio = overlap / targetWords.length;
+        final minOverlap = targetWords.length >= 2 ? 2 : 1;
+        if (overlap >= minOverlap && ratio >= 0.5) {
+          score = (ratio * 300).round() + overlap * 20;
+        }
+      }
+
+      if (score > bestScore) {
+        bestScore = score;
+        best = candidate;
+      }
+    }
+  }
+
+  return bestScore > 0 ? best : null;
+}
+
 int _sourceRank(String sourceId) => switch (sourceId) {
       'mangalivre' => 3,
       'mangadex' => 2,
@@ -415,8 +568,23 @@ ReadingItemModel mergeReadingItems(ReadingItemModel a, ReadingItemModel b) {
     return d1.isBefore(d2) ? d1 : d2;
   }
 
+  final mergedAlts = mergeAltTitles(
+    [primary.title, ...primary.altTitles],
+    [secondary.title, ...secondary.altTitles],
+    excludePrimary: bestTitle,
+  );
+  final prefSource = primary.preferredChapterSourceId.isNotEmpty
+      ? primary.preferredChapterSourceId
+      : secondary.preferredChapterSourceId;
+  final prefAltSearch = primary.preferredAltSearchTitle.isNotEmpty
+      ? primary.preferredAltSearchTitle
+      : secondary.preferredAltSearchTitle;
+
   return primary.copyWith(
     title: bestTitle,
+    altTitles: mergedAlts,
+    preferredChapterSourceId: prefSource,
+    preferredAltSearchTitle: prefAltSearch,
     coverUrl: primary.coverUrl.isNotEmpty ? primary.coverUrl : secondary.coverUrl,
     coverLargeUrl: primary.coverLargeUrl.isNotEmpty
         ? primary.coverLargeUrl
@@ -446,18 +614,20 @@ ReadingItemModel mergeReadingItems(ReadingItemModel a, ReadingItemModel b) {
         : secondary.latestKnownChapter,
     hasNewChapters: primary.hasNewChapters || secondary.hasNewChapters,
     hasPtBr: mergedHasPtBr,
+    isAdult: primary.isAdult || secondary.isAdult,
     addedAt: pickEarliestDate(primary.addedAt, secondary.addedAt),
     lastReadAt: pickLatestDate(primary.lastReadAt, secondary.lastReadAt),
   );
 }
 
-/// Remove e mescla obras duplicadas por `id` ou título equivalente.
+/// Remove e mescla obras duplicadas por `id` ou qualquer título/alias equivalente.
 List<ReadingItemModel> deduplicateReadingItems(List<ReadingItemModel> items) {
   final result = <ReadingItemModel>[];
   for (final item in items) {
     final matchIdx = result.indexWhere(
       (existing) =>
-          existing.id == item.id || areSameMangaTitle(existing.title, item.title),
+          existing.id == item.id ||
+          matchesAnyMangaTitle(existing.allTitles, item.allTitles),
     );
     if (matchIdx == -1) {
       result.add(item);

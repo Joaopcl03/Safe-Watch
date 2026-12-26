@@ -10,6 +10,7 @@ import 'package:safe_watch/features/profile/controllers/custom_lists_controller.
 import 'package:safe_watch/features/profile/controllers/google_drive_sync_controller.dart';
 import 'package:safe_watch/features/profile/controllers/user_profile_controller.dart';
 import 'package:safe_watch/features/reading/controllers/reading_library_controller.dart';
+import 'package:safe_watch/features/reading/templates/reading_template.dart';
 import 'package:safe_watch/features/search/controllers/search_controller.dart';
 import 'package:safe_watch/features/watched_list/controllers/watched_list_controller.dart';
 import 'package:safe_watch/main.dart' show kPrefsTmdbApiKey;
@@ -159,6 +160,7 @@ class _SettingsTemplateState extends ConsumerState<SettingsTemplate> {
       await ref.read(customListsControllerProvider.notifier).reload();
       await ref.read(userProfileControllerProvider.notifier).reload();
       await ref.read(readingLibraryControllerProvider.notifier).reload();
+      await ref.read(customMangaSourcesProvider.notifier).reload();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Backup importado com sucesso!')),
@@ -203,6 +205,7 @@ class _SettingsTemplateState extends ConsumerState<SettingsTemplate> {
       await ref.read(customListsControllerProvider.notifier).reload();
       await ref.read(userProfileControllerProvider.notifier).reload();
       await ref.read(readingLibraryControllerProvider.notifier).reload();
+      await ref.read(customMangaSourcesProvider.notifier).reload();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Dados locais limpos!')),
@@ -665,9 +668,9 @@ class _SettingsTemplateState extends ConsumerState<SettingsTemplate> {
           ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            title: const Text('Permitir conteúdo +18 (erotica)'),
+            title: const Text('Área privada em Leitura'),
             subtitle: const Text(
-              'Desativado por padrão (mostra apenas safe e suggestive)',
+              'Permite acessar obras de classificação madura separadas da biblioteca principal',
               style: TextStyle(color: SwNeutralColors.gray400, fontSize: 12),
             ),
             value: readingSettings.allowErotica,
@@ -690,8 +693,80 @@ class _SettingsTemplateState extends ConsumerState<SettingsTemplate> {
               },
             ),
           ),
+          const SizedBox(height: 6),
+          _buildCustomSourcesSection(),
         ],
       ),
+    );
+  }
+
+  Widget _buildCustomSourcesSection() {
+    final customSources = ref.watch(customMangaSourcesProvider);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Expanded(
+              child: Text(
+                'Fontes personalizadas (WordPress / Madara)',
+                style: TextStyle(
+                  color: SwNeutralColors.white,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            TextButton.icon(
+              onPressed: () => showAddCustomMangaSourceDialog(context, ref),
+              icon: const Icon(Icons.add, size: 18),
+              label: const Text('Adicionar'),
+            ),
+          ],
+        ),
+        if (customSources.isEmpty)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 8),
+            child: Text(
+              'Nenhuma fonte adicionada. Você pode cadastrar URLs compatíveis com WordPress/Madara salvas apenas no seu aparelho e backup privado.',
+              style: TextStyle(color: SwNeutralColors.gray400, fontSize: 12),
+            ),
+          )
+        else
+          for (final src in customSources)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              leading: Icon(
+                src.isPrivate
+                    ? Icons.lock_outline_rounded
+                    : Icons.public_rounded,
+                size: 18,
+                color: SwNeutralColors.gray400,
+              ),
+              title: Text(src.name),
+              subtitle: Text(
+                '${src.normalizedBaseUrl} • ${src.isPtBr ? 'PT-BR' : 'EN/Outro'}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: SwNeutralColors.gray400,
+                  fontSize: 11,
+                ),
+              ),
+              trailing: IconButton(
+                tooltip: 'Remover fonte',
+                icon: const Icon(
+                  Icons.delete_outline,
+                  size: 18,
+                  color: SwSupportColors.error,
+                ),
+                onPressed: () => ref
+                    .read(customMangaSourcesProvider.notifier)
+                    .removeSource(src.id),
+              ),
+            ),
+      ],
     );
   }
 }

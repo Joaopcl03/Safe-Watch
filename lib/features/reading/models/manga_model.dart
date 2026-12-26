@@ -71,6 +71,7 @@ class MangaModel {
     this.contentRating = 'safe',
     this.year,
     this.tags = const [],
+    this.altTitles = const [],
     this.lastChapter = '',
     this.hasPtBr,
   });
@@ -185,6 +186,30 @@ class MangaModel {
       });
     }
 
+    final collectedAlts = <String>[];
+    final seenAltKeys = <String>{title.toLowerCase().trim()};
+    void addAlt(dynamic raw) {
+      final s = raw?.toString().trim() ?? '';
+      if (s.length < 3) return;
+      final k = s.toLowerCase();
+      if (seenAltKeys.add(k)) collectedAlts.add(s);
+    }
+
+    final titleMap = attrs['title'];
+    if (titleMap is Map) {
+      for (final lang in const ['pt-br', 'pt', 'en', 'ko-ro', 'ja-ro']) {
+        addAlt(titleMap[lang]);
+      }
+    }
+    final rawAltList = attrs['altTitles'];
+    if (rawAltList is List) {
+      for (final lang in const ['pt-br', 'pt', 'en', 'ko-ro', 'ja-ro']) {
+        for (final entry in rawAltList) {
+          if (entry is Map) addAlt(entry[lang]);
+        }
+      }
+    }
+
     return MangaModel(
       id: id,
       sourceId: 'mangadex',
@@ -199,6 +224,7 @@ class MangaModel {
       contentRating: (attrs['contentRating'] ?? 'safe').toString(),
       year: (attrs['year'] as num?)?.toInt(),
       tags: tags,
+      altTitles: collectedAlts,
       lastChapter: (attrs['lastChapter'] ?? '').toString(),
       hasPtBr: hasPtBr,
     );
@@ -219,6 +245,7 @@ class MangaModel {
   final String contentRating;
   final int? year;
   final List<String> tags;
+  final List<String> altTitles;
   final String lastChapter;
   final bool? hasPtBr;
 
@@ -246,11 +273,43 @@ class MangaModel {
 
   bool get isCompleted => status.toLowerCase() == 'completed';
 
+  bool get isAdult {
+    final r = contentRating.toLowerCase();
+    return r == 'erotica' || r == 'pornographic';
+  }
+
+  MangaModel copyWith({
+    String? contentRating,
+    List<String>? altTitles,
+  }) {
+    return MangaModel(
+      id: id,
+      sourceId: sourceId,
+      title: title,
+      description: description,
+      descriptionLanguage: descriptionLanguage,
+      coverFileName: coverFileName,
+      coverThumbUrlOverride: coverThumbUrlOverride,
+      coverLargeUrlOverride: coverLargeUrlOverride,
+      author: author,
+      artist: artist,
+      status: status,
+      originalLanguage: originalLanguage,
+      contentRating: contentRating ?? this.contentRating,
+      year: year,
+      tags: tags,
+      altTitles: altTitles ?? this.altTitles,
+      lastChapter: lastChapter,
+      hasPtBr: hasPtBr,
+    );
+  }
+
   String get sourceDisplayName => switch (sourceId) {
         'mangadex' => 'MangaDex',
         'mangalivre' => 'MangaLivre',
         'weebcentral' => 'WeebCentral',
         'consumet' => 'Consumet',
+        _ when sourceId.startsWith('custom:') => 'Fonte externa',
         _ => sourceId,
       };
 
@@ -288,6 +347,7 @@ class MangaModel {
         'contentRating': contentRating,
         'year': year,
         'tags': tags,
+        if (altTitles.isNotEmpty) 'altTitles': altTitles,
         'lastChapter': lastChapter,
         if (hasPtBr != null) 'hasPtBr': hasPtBr,
       };
@@ -309,6 +369,9 @@ class MangaModel {
       contentRating: (json['contentRating'] ?? 'safe').toString(),
       year: (json['year'] as num?)?.toInt(),
       tags: (json['tags'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+      altTitles: (json['altTitles'] as List<dynamic>? ?? const [])
           .map((e) => e.toString())
           .toList(),
       lastChapter: (json['lastChapter'] ?? '').toString(),

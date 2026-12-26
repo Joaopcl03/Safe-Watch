@@ -49,6 +49,7 @@ class MangaLivreMangaSource implements MangaSourceInterface {
     String query, {
     String? originalLanguageFilter,
     bool allowErotica = false,
+    bool adultOnly = false,
     String preferredLanguage = 'both',
     int limit = 20,
   }) async {
@@ -57,7 +58,10 @@ class MangaLivreMangaSource implements MangaSourceInterface {
       final html = await _getHtml('/', query: {'s': q});
       final parsed = parseSearchHtml(html);
       if (parsed.isNotEmpty) {
-        return parsed.take(limit).toList();
+        final slice = parsed.take(limit);
+        return adultOnly
+            ? slice.map((m) => m.copyWith(contentRating: 'erotica')).toList()
+            : slice.toList();
       }
     }
     return const [];
@@ -67,6 +71,7 @@ class MangaLivreMangaSource implements MangaSourceInterface {
   Future<List<MangaModel>> getPopular({
     List<String>? originalLanguages,
     bool allowErotica = false,
+    bool adultOnly = false,
     String preferredLanguage = 'both',
     String orderField = 'followedCount',
     int limit = 18,
@@ -81,7 +86,10 @@ class MangaLivreMangaSource implements MangaSourceInterface {
       final fallbackHtml = await _getHtml('/manga/');
       parsed = parseSearchHtml(fallbackHtml);
     }
-    return parsed.take(limit).toList();
+    final slice = parsed.take(limit);
+    return adultOnly
+        ? slice.map((m) => m.copyWith(contentRating: 'erotica')).toList()
+        : slice.toList();
   }
 
   @override

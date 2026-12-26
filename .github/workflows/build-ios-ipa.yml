@@ -1,0 +1,97 @@
+name: Build iOS IPA (Unsigned)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'ios-*'
+
+jobs:
+  build_ios_ipa:
+    name: Build Unsigned IPA (macOS)
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.2'
+          channel: stable
+          cache: true
+
+      - name: Validate required secrets
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        run: |
+          if [ -z "$TMDB_API_KEY" ]; then
+            echo "::error::Secret TMDB_API_KEY nao configurado em Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+      - name: Configure Google Sign-In in Info.plist
+        env:
+          IOS_GOOGLE_CLIENT_ID: ${{ secrets.IOS_GOOGLE_CLIENT_ID }}
+        run: |
+          PLIST="ios/Runner/Info.plist"
+          if [ -z "$IOS_GOOGLE_CLIENT_ID" ]; then
+            echo "::warning::IOS_GOOGLE_CLIENT_ID vazio; build sera gerado sem login Google no iOS."
+            exit 0
+          fi
+
+          case "$IOS_GOOGLE_CLIENT_ID" in
+            *.apps.googleusercontent.com) ;;
+            *)
+              echo "::error::IOS_GOOGLE_CLIENT_ID invalido (deve terminar com .apps.googleusercontent.com)."
+              exit 1
+              ;;
+          esac
+
+          REVERSED_CLIENT_ID="com.googleusercontent.apps.${IOS_GOOGLE_CLIENT_ID%.apps.googleusercontent.com}"
+
+          /usr/libexec/PlistBuddy -c "Set :GIDClientID $IOS_GOOGLE_CLIENT_ID" "$PLIST" 2>/dev/null \
+            || /usr/libexec/PlistBuddy -c "Add :GIDClientID string $IOS_GOOGLE_CLIENT_ID" "$PLIST"
+
+          /usr/libexec/PlistBuddy -c "Delete :CFBundleURLTypes" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes array" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0 dict" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleTypeRole string Editor" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes array" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string $REVERSED_CLIENT_ID" "$PLIST"
+
+          echo "GIDClientID e URL scheme configurados com sucesso."
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build iOS release (no codesign)
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          IOS_GOOGLE_CLIENT_ID: ${{ secrets.IOS_GOOGLE_CLIENT_ID }}
+        run: |
+          flutter build ios --release --no-codesign \
+            --dart-define=TMDB_API_KEY="$TMDB_API_KEY" \
+            --dart-define=IOS_GOOGLE_CLIENT_ID="$IOS_GOOGLE_CLIENT_ID"
+
+      - name: Package unsigned IPA
+        run: |
+          rm -rf build/ipa SafeWatch-iOS-unsigned.ipa
+          mkdir -p build/ipa/Payload
+          cp -R build/ios/iphoneos/Runner.app build/ipa/Payload/Runner.app
+
+          if find build/ipa/Payload/Runner.app -iname '*tvtime_seed*' | grep -q .; then
+            echo "::error::Arquivo pessoal tvtime_seed encontrado no bundle iOS!"
+            exit 1
+          fi
+
+          (cd build/ipa && zip -r -q ../../SafeWatch-iOS-unsigned.ipa Payload)
+          ls -lh SafeWatch-iOS-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SafeWatch-iOS-unsigned-ipa
+          path: SafeWatch-iOS-unsigned.ipa
+          retention-days: 30

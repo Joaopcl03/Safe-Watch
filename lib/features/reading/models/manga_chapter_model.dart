@@ -94,10 +94,13 @@ class MangaChapterPages {
     required this.dataFiles,
     required this.dataSaverFiles,
     this.directUrls = const [],
+    this.imageHeaders = const {},
   });
 
-  const MangaChapterPages.direct(List<String> urls)
-      : baseUrl = '',
+  const MangaChapterPages.direct(
+    List<String> urls, {
+    this.imageHeaders = const {},
+  })  : baseUrl = '',
         hash = '',
         dataFiles = const [],
         dataSaverFiles = const [],
@@ -122,6 +125,7 @@ class MangaChapterPages {
   final List<String> dataFiles;
   final List<String> dataSaverFiles;
   final List<String> directUrls;
+  final Map<String, String> imageHeaders;
 
   /// Retorna as URLs finais das páginas conforme modo economia de dados.
   List<String> pageUrls({bool dataSaver = false}) {

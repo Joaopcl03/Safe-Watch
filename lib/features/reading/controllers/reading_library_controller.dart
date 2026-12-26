@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:safe_watch/core/api/clients/mangadex_client.dart';
 import 'package:safe_watch/features/profile/controllers/google_drive_sync_controller.dart';
+import 'package:safe_watch/features/reading/models/custom_manga_source_config.dart';
 import 'package:safe_watch/features/reading/models/manga_chapter_model.dart';
 import 'package:safe_watch/features/reading/models/manga_model.dart';
 import 'package:safe_watch/features/reading/models/reading_item_model.dart';
+import 'package:safe_watch/features/reading/repositories/madara_manga_source.dart';
 import 'package:safe_watch/features/reading/repositories/manga_ptbr_helper.dart';
 import 'package:safe_watch/features/reading/repositories/manga_source_interface.dart';
 import 'package:safe_watch/features/reading/repositories/mangadex_manga_source.dart';
@@ -34,11 +36,81 @@ final weebCentralSourceProvider = Provider<MangaSourceInterface>(
   (ref) => WeebCentralMangaSource(),
 );
 
+/// Fontes personalizadas (WordPress / Madara) configuradas pelo usuário.
+final customMangaSourcesProvider =
+    NotifierProvider<CustomMangaSourcesController, List<CustomMangaSourceConfig>>(
+  CustomMangaSourcesController.new,
+);
+
+class CustomMangaSourcesController
+    extends Notifier<List<CustomMangaSourceConfig>> {
+  @override
+  List<CustomMangaSourceConfig> build() {
+    _load();
+    return const [];
+  }
+
+  ReadingLibraryRepository get _repo =>
+      ref.read(readingLibraryRepositoryProvider);
+
+  Future<void> _load() async {
+    state = await _repo.loadCustomSources();
+  }
+
+  Future<void> reload() async {
+    state = await _repo.loadCustomSources();
+  }
+
+  Future<CustomMangaSourceConfig?> addSource({
+    required String name,
+    required String baseUrl,
+    bool isPtBr = true,
+    bool isPrivate = true,
+  }) async {
+    final normalized = normalizeCustomSourceUrl(baseUrl);
+    if (normalized.isEmpty) return null;
+    final cleanName = name.trim().isNotEmpty
+        ? name.trim()
+        : (Uri.tryParse(normalized)?.host ?? 'Fonte externa');
+    final id = DateTime.now().millisecondsSinceEpoch.toRadixString(36);
+    final config = CustomMangaSourceConfig(
+      id: id,
+      name: cleanName,
+      baseUrl: normalized,
+      isPtBr: isPtBr,
+      isPrivate: isPrivate,
+    );
+    final next = [...state, config];
+    state = next;
+    await _repo.saveCustomSources(next);
+    ref.read(googleDriveSyncControllerProvider.notifier).scheduleAutoSync();
+    return config;
+  }
+
+  Future<void> removeSource(String id) async {
+    final next = state.where((c) => c.id != id).toList();
+    state = next;
+    await _repo.saveCustomSources(next);
+    ref.read(googleDriveSyncControllerProvider.notifier).scheduleAutoSync();
+  }
+}
+
 final mangaSourceByIdProvider = Provider.family<MangaSourceInterface, String>(
-  (ref, sourceId) => switch (sourceId) {
-    'mangalivre' => ref.watch(mangaLivreSourceProvider),
-    'weebcentral' => ref.watch(weebCentralSourceProvider),
-    _ => ref.watch(mangaSourceProvider),
+  (ref, sourceId) {
+    if (sourceId.startsWith('custom:')) {
+      final rawId = sourceId.substring('custom:'.length);
+      final customList = ref.watch(customMangaSourcesProvider);
+      for (final config in customList) {
+        if (config.id == rawId || config.sourceId == sourceId) {
+          return MadaraMangaSource(config);
+        }
+      }
+    }
+    return switch (sourceId) {
+      'mangalivre' => ref.watch(mangaLivreSourceProvider),
+      'weebcentral' => ref.watch(weebCentralSourceProvider),
+      _ => ref.watch(mangaSourceProvider),
+    };
   },
 );
 
@@ -191,20 +263,30 @@ class ReadingLibraryController extends AsyncNotifier<List<ReadingItemModel>> {
             ? meta.description
             : item.description;
         final newAuthor = meta.author.isNotEmpty ? meta.author : item.author;
+        final newIsAdult = item.isAdult || meta.isAdult;
+        final newAlts = mergeAltTitles(
+          item.altTitles,
+          meta.altTitles,
+          excludePrimary: newTitle,
+        );
 
         final itemChanged = newTitle != item.title ||
             newTags.join('|') != item.tags.join('|') ||
             newHasPtBr != item.hasPtBr ||
             newDesc != item.description ||
-            newAuthor != item.author;
+            newAuthor != item.author ||
+            newIsAdult != item.isAdult ||
+            newAlts.join('|') != item.altTitles.join('|');
         if (!itemChanged) return item;
         changed = true;
         return item.copyWith(
           title: newTitle,
           tags: newTags,
+          altTitles: newAlts,
           hasPtBr: newHasPtBr,
           description: newDesc,
           author: newAuthor,
+          isAdult: newIsAdult,
         );
       }).toList();
 
@@ -223,15 +305,20 @@ class ReadingLibraryController extends AsyncNotifier<List<ReadingItemModel>> {
     String sourceId,
     String mangaId, {
     String? title,
+    List<String> altTitles = const [],
   }) {
     final targetId = '$sourceId:$mangaId';
     final items = state.valueOrNull ?? const [];
     for (final item in items) {
       if (item.id == targetId) return item;
     }
-    if (title != null && title.trim().isNotEmpty) {
+    final queryTitles = <String>[
+      if (title != null && title.trim().isNotEmpty) title.trim(),
+      ...altTitles,
+    ];
+    if (queryTitles.isNotEmpty) {
       for (final item in items) {
-        if (areSameMangaTitle(item.title, title)) return item;
+        if (matchesAnyMangaTitle(item.allTitles, queryTitles)) return item;
       }
     }
     return null;
@@ -262,16 +349,28 @@ class ReadingLibraryController extends AsyncNotifier<List<ReadingItemModel>> {
     MangaLibraryStatus status = MangaLibraryStatus.planToRead,
     bool isFavorite = true,
   }) async {
-    final existing = findByManga(manga.sourceId, manga.id, title: manga.title);
+    final existing = findByManga(
+      manga.sourceId,
+      manga.id,
+      title: manga.title,
+      altTitles: manga.altTitles,
+    );
     if (existing != null) {
       final newHasPtBr = (existing.hasPtBr == true || manga.hasPtBr == true)
           ? true
           : (manga.hasPtBr ?? existing.hasPtBr);
+      final bestTitle = manga.title.length >= existing.title.length &&
+              manga.title != 'Sem título'
+          ? manga.title
+          : existing.title;
+      final mergedAlts = mergeAltTitles(
+        [existing.title, ...existing.altTitles],
+        [manga.title, ...manga.altTitles],
+        excludePrimary: bestTitle,
+      );
       final updated = existing.copyWith(
-        title: manga.title.length >= existing.title.length &&
-                manga.title != 'Sem título'
-            ? manga.title
-            : existing.title,
+        title: bestTitle,
+        altTitles: mergedAlts,
         coverUrl: existing.coverUrl.isNotEmpty
             ? existing.coverUrl
             : manga.coverThumbUrl,
@@ -287,6 +386,7 @@ class ReadingLibraryController extends AsyncNotifier<List<ReadingItemModel>> {
             ? manga.status
             : existing.publicationStatus,
         hasPtBr: newHasPtBr,
+        isAdult: existing.isAdult || manga.isAdult,
         isFavorite: isFavorite ? true : existing.isFavorite,
       );
       await _repo.upsertItem(updated);
@@ -328,6 +428,14 @@ class ReadingLibraryController extends AsyncNotifier<List<ReadingItemModel>> {
     final idx = items.indexWhere((e) => e.id == id);
     if (idx == -1) return;
     await _repo.upsertItem(items[idx].copyWith(readingMode: mode));
+    await _refreshAndSync();
+  }
+
+  Future<void> setAdultFlag(String id, bool isAdult) async {
+    final items = state.valueOrNull ?? const [];
+    final idx = items.indexWhere((e) => e.id == id);
+    if (idx == -1) return;
+    await _repo.upsertItem(items[idx].copyWith(isAdult: isAdult));
     await _refreshAndSync();
   }
 
@@ -443,7 +551,12 @@ class ReadingLibraryController extends AsyncNotifier<List<ReadingItemModel>> {
     MangaModel manga,
     List<MangaChapterModel> chapters,
   ) async {
-    final existing = findByManga(manga.sourceId, manga.id, title: manga.title);
+    final existing = findByManga(
+      manga.sourceId,
+      manga.id,
+      title: manga.title,
+      altTitles: manga.altTitles,
+    );
     if (existing == null) return;
 
     var latestChapter = existing.latestKnownChapter;
@@ -477,6 +590,12 @@ class ReadingLibraryController extends AsyncNotifier<List<ReadingItemModel>> {
         ? manga.description
         : existing.description;
     final newAuthor = manga.author.isNotEmpty ? manga.author : existing.author;
+    final newIsAdult = existing.isAdult || manga.isAdult;
+    final newAlts = mergeAltTitles(
+      [existing.title, ...existing.altTitles],
+      [manga.title, ...manga.altTitles],
+      excludePrimary: newTitle,
+    );
 
     final tagsChanged = newTags.join('|') != existing.tags.join('|');
     if (existing.latestKnownChapter == latestChapter &&
@@ -485,7 +604,9 @@ class ReadingLibraryController extends AsyncNotifier<List<ReadingItemModel>> {
         !tagsChanged &&
         existing.description == newDesc &&
         existing.author == newAuthor &&
-        existing.hasPtBr == newHasPtBr) {
+        existing.hasPtBr == newHasPtBr &&
+        existing.isAdult == newIsAdult &&
+        newAlts.join('|') == existing.altTitles.join('|')) {
       return;
     }
 
@@ -493,14 +614,75 @@ class ReadingLibraryController extends AsyncNotifier<List<ReadingItemModel>> {
       existing.copyWith(
         title: newTitle,
         tags: newTags,
+        altTitles: newAlts,
         description: newDesc,
         author: newAuthor,
         hasPtBr: newHasPtBr,
+        isAdult: newIsAdult,
         latestKnownChapter: latestChapter,
         hasNewChapters: hasNew,
       ),
     );
     state = AsyncData(await _repo.loadItems());
+  }
+
+  /// Salva a fonte de capítulos preferida e o título alternativo para uma obra,
+  /// adicionando o nome correspondente em `altTitles` (e mesclando duplicatas).
+  Future<void> saveSourcePreference(
+    MangaModel manga, {
+    required String chapterSourceId,
+    String? altSearchTitle,
+    String? matchedTitle,
+    bool? hasPtBr,
+  }) async {
+    final existing = findByManga(
+      manga.sourceId,
+      manga.id,
+      title: manga.title,
+      altTitles: [
+        ...manga.altTitles,
+        if (matchedTitle != null && matchedTitle.isNotEmpty) matchedTitle,
+      ],
+    );
+    if (existing == null) return;
+
+    final nextAlts = mergeAltTitles(
+      existing.altTitles,
+      [
+        ...manga.altTitles,
+        if (altSearchTitle != null && altSearchTitle.trim().isNotEmpty)
+          altSearchTitle.trim(),
+        if (matchedTitle != null && matchedTitle.trim().isNotEmpty)
+          matchedTitle.trim(),
+      ],
+      excludePrimary: existing.title,
+    );
+    final updated = existing.copyWith(
+      altTitles: nextAlts,
+      preferredChapterSourceId: chapterSourceId,
+      preferredAltSearchTitle: altSearchTitle?.trim() ??
+          existing.preferredAltSearchTitle,
+      hasPtBr: (existing.hasPtBr == true || hasPtBr == true)
+          ? true
+          : (hasPtBr ?? existing.hasPtBr),
+    );
+    await _repo.upsertItem(updated);
+    await _refreshAndSync();
+  }
+
+  /// Mescla manualmente duas entradas da biblioteca em uma única obra.
+  Future<void> mergeItemsById(String primaryId, String secondaryId) async {
+    if (primaryId == secondaryId) return;
+    final current = List<ReadingItemModel>.from(await _repo.loadItems());
+    final idxA = current.indexWhere((e) => e.id == primaryId);
+    final idxB = current.indexWhere((e) => e.id == secondaryId);
+    if (idxA == -1 || idxB == -1) return;
+
+    final merged = mergeReadingItems(current[idxA], current[idxB]);
+    current.removeWhere((e) => e.id == primaryId || e.id == secondaryId);
+    current.insert(0, merged);
+    await _repo.saveItems(current);
+    await _refreshAndSync();
   }
 
   Future<void> removeItem(String id) async {

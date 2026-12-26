@@ -39,6 +39,7 @@ class _MangaDetailTemplateState extends ConsumerState<MangaDetailTemplate> {
   bool _userManuallySelectedSource = false;
   String? _autoFallbackMessage;
   bool _dmcaGapDetected = false;
+  String? _matchedAltTitle;
   String? _nativePtBrSynopsis;
   String? _translatedSynopsis;
   bool _translatingSynopsis = false;
@@ -49,51 +50,53 @@ class _MangaDetailTemplateState extends ConsumerState<MangaDetailTemplate> {
   void initState() {
     super.initState();
     _langFilter = ref.read(readingSettingsProvider).preferredLanguage;
-    _activeChapterSourceId = widget.manga.sourceId;
+    final saved = ref
+        .read(readingLibraryControllerProvider.notifier)
+        .findByManga(
+          widget.manga.sourceId,
+          widget.manga.id,
+          title: widget.manga.title,
+          altTitles: widget.manga.altTitles,
+        );
+    if (saved != null && saved.preferredChapterSourceId.isNotEmpty) {
+      _activeChapterSourceId = saved.preferredChapterSourceId;
+      _userManuallySelectedSource = true;
+    } else {
+      _activeChapterSourceId = widget.manga.sourceId;
+    }
     _loadData();
   }
 
-  String _normalizeForMatch(String input) => input
-      .toLowerCase()
-      .replaceAll(RegExp(r"['’]s\b"), '')
-      .replaceAll(RegExp(r"['’]"), '')
-      .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
-      .replaceAll(RegExp(r'\s+'), ' ')
-      .trim();
-
-  MangaModel? _pickBestMatch(List<MangaModel> results, String targetTitle) {
-    if (results.isEmpty) return null;
-    final normTarget = _normalizeForMatch(targetTitle);
-    if (normTarget.isEmpty) return results.first;
-
-    MangaModel best = results.first;
-    var bestScore = -1;
-    final targetWords = normTarget.split(' ').where((w) => w.length > 2).toSet();
-
-    for (final candidate in results) {
-      final normCand = _normalizeForMatch(candidate.title);
-      var score = 0;
-      if (normCand == normTarget) {
-        score = 1000;
-      } else if (normCand.contains(normTarget) || normTarget.contains(normCand)) {
-        score = 500 - (normCand.length - normTarget.length).abs();
-      } else {
-        final candWords = normCand.split(' ').where((w) => w.length > 2).toSet();
-        score = targetWords.intersection(candWords).length * 20;
+  String _sourceLabel(String sourceId) {
+    if (sourceId.startsWith('custom:')) {
+      final rawId = sourceId.substring('custom:'.length);
+      for (final c in ref.read(customMangaSourcesProvider)) {
+        if (c.id == rawId || c.sourceId == sourceId) return c.name;
       }
-      if (score > bestScore) {
-        bestScore = score;
-        best = candidate;
-      }
+      return 'Fonte externa';
     }
-    return best;
+    return switch (sourceId) {
+      'mangalivre' => 'MangaLivre (PT-BR)',
+      'weebcentral' => 'WeebCentral (EN)',
+      _ => 'MangaDex',
+    };
   }
 
-  String _sourceLabel(String sourceId) => switch (sourceId) {
-        'mangalivre' => 'MangaLivre (PT-BR)',
-        'weebcentral' => 'WeebCentral (EN)',
-        _ => 'MangaDex',
-      };
+  List<String> _buildCandidateTitles(MangaModel manga, ReadingItemModel? saved) {
+    final seen = <String>{};
+    final result = <String>[];
+    for (final raw in [
+      manga.title,
+      ...manga.altTitles,
+      if (saved != null) ...saved.altTitles,
+    ]) {
+      final trimmed = raw.trim();
+      if (trimmed.isEmpty) continue;
+      final key = trimmed.toLowerCase();
+      if (seen.add(key)) result.add(trimmed);
+    }
+    return result;
+  }
 
   Future<void> _maybeTranslateSynopsis(MangaModel manga, int token) async {
     if (manga.description.isEmpty) return;
@@ -124,24 +127,33 @@ class _MangaDetailTemplateState extends ConsumerState<MangaDetailTemplate> {
     setState(() {
       _userManuallySelectedSource = true;
       _autoFallbackMessage = null;
+      _matchedAltTitle = null;
       _activeChapterSourceId = sourceId;
     });
     _loadData();
   }
 
-  Future<(List<MangaChapterModel>, String?)>
+  Future<(List<MangaChapterModel>, String?, MangaModel?)>
       _loadChaptersFromAlternateSource(
     String targetSourceId,
-    String title,
+    List<String> candidateTitles,
     bool allowErotica,
   ) async {
     final chapterSource = ref.read(mangaSourceByIdProvider(targetSourceId));
-    final searchResults = await chapterSource.searchManga(
-      title,
-      allowErotica: allowErotica,
-    );
-    final matched = _pickBestMatch(searchResults, title);
-    if (matched == null) return (const <MangaChapterModel>[], null);
+    MangaModel? matched;
+    for (final title in candidateTitles) {
+      final searchResults = await chapterSource.searchManga(
+        title,
+        allowErotica: allowErotica,
+      );
+      matched = swPickBestMangaMatch(searchResults, title);
+      if (matched != null) break;
+      if (candidateTitles.isNotEmpty && title != candidateTitles.first) {
+        matched = swPickBestMangaMatch(searchResults, candidateTitles.first);
+        if (matched != null) break;
+      }
+    }
+    if (matched == null) return (const <MangaChapterModel>[], null, null);
 
     final chapters = await chapterSource.getChapters(
       matched.id,
@@ -150,16 +162,16 @@ class _MangaDetailTemplateState extends ConsumerState<MangaDetailTemplate> {
     );
 
     String? ptSynopsis;
-    if (targetSourceId == 'mangalivre') {
+    if (targetSourceId == 'mangalivre' || targetSourceId.startsWith('custom:')) {
       try {
-        final mlDetails = await chapterSource.getMangaDetails(matched.id);
-        if (mlDetails.description.isNotEmpty) {
-          ptSynopsis = mlDetails.description;
+        final altDetails = await chapterSource.getMangaDetails(matched.id);
+        if (altDetails.description.isNotEmpty) {
+          ptSynopsis = altDetails.description;
         }
       } catch (_) {}
     }
 
-    return (chapters, ptSynopsis);
+    return (chapters, ptSynopsis, matched);
   }
 
   Future<void> _loadData() async {
@@ -184,6 +196,7 @@ class _MangaDetailTemplateState extends ConsumerState<MangaDetailTemplate> {
           manga = await primarySource.getMangaDetails(widget.manga.id);
         } catch (_) {}
       }
+      final effectiveAllowErotica = allowErotica || manga.isAdult;
 
       if (!mounted || token != _loadToken) return;
       setState(() => _detailedManga = manga);
@@ -191,6 +204,7 @@ class _MangaDetailTemplateState extends ConsumerState<MangaDetailTemplate> {
       var resolvedSourceId = _activeChapterSourceId;
       var autoFallbackMsg = _autoFallbackMessage;
       String? newNativePtSynopsis;
+      String? newMatchedTitle;
       List<MangaChapterModel> chapters;
 
       if (_activeChapterSourceId == widget.manga.sourceId) {
@@ -199,16 +213,43 @@ class _MangaDetailTemplateState extends ConsumerState<MangaDetailTemplate> {
         chapters = await chapterSource.getChapters(
           manga.id,
           preferredLanguage: _langFilter,
-          allowErotica: allowErotica,
+          allowErotica: effectiveAllowErotica,
         );
       } else {
-        final (altChapters, ptSyn) = await _loadChaptersFromAlternateSource(
+        final saved = ref
+            .read(readingLibraryControllerProvider.notifier)
+            .findByManga(
+              manga.sourceId,
+              manga.id,
+              title: manga.title,
+              altTitles: manga.altTitles,
+            );
+        final candidateTitles = _buildCandidateTitles(manga, saved);
+        final (altChapters, ptSyn, matched) =
+            await _loadChaptersFromAlternateSource(
           _activeChapterSourceId,
-          manga.title,
-          allowErotica,
+          candidateTitles,
+          effectiveAllowErotica,
         );
         chapters = altChapters;
         newNativePtSynopsis = ptSyn;
+        newMatchedTitle = matched?.title;
+        if (matched != null && chapters.isNotEmpty) {
+          final hasPt = chapters.any((c) {
+            final l = c.language.toLowerCase();
+            return l == 'pt-br' || l == 'pt';
+          });
+          unawaited(
+            ref
+                .read(readingLibraryControllerProvider.notifier)
+                .saveSourcePreference(
+                  manga,
+                  chapterSourceId: _activeChapterSourceId,
+                  matchedTitle: matched.title,
+                  hasPtBr: hasPt ? true : null,
+                ),
+          );
+        }
       }
 
       var hasDmcaGap = false;
@@ -228,16 +269,27 @@ class _MangaDetailTemplateState extends ConsumerState<MangaDetailTemplate> {
           !_userManuallySelectedSource &&
           (chapters.isEmpty || hasDmcaGap)) {
         final dexCount = chapters.length;
+        final saved = ref
+            .read(readingLibraryControllerProvider.notifier)
+            .findByManga(
+              manga.sourceId,
+              manga.id,
+              title: manga.title,
+              altTitles: manga.altTitles,
+            );
+        final candidateTitles = _buildCandidateTitles(manga, saved);
         try {
-          final (mlChapters, mlSyn) = await _loadChaptersFromAlternateSource(
+          final (mlChapters, mlSyn, mlMatched) =
+              await _loadChaptersFromAlternateSource(
             'mangalivre',
-            manga.title,
-            allowErotica,
+            candidateTitles,
+            effectiveAllowErotica,
           );
           if (mlChapters.length > dexCount) {
             resolvedSourceId = 'mangalivre';
             chapters = mlChapters;
             newNativePtSynopsis = mlSyn ?? newNativePtSynopsis;
+            newMatchedTitle = mlMatched?.title;
             hasDmcaGap = false;
             autoFallbackMsg =
                 'Capítulos completos carregados via MangaLivre (PT-BR)';
@@ -246,14 +298,16 @@ class _MangaDetailTemplateState extends ConsumerState<MangaDetailTemplate> {
 
         if (resolvedSourceId == 'mangadex') {
           try {
-            final (wcChapters, _) = await _loadChaptersFromAlternateSource(
+            final (wcChapters, _, wcMatched) =
+                await _loadChaptersFromAlternateSource(
               'weebcentral',
-              manga.title,
-              allowErotica,
+              candidateTitles,
+              effectiveAllowErotica,
             );
             if (wcChapters.length > dexCount) {
               resolvedSourceId = 'weebcentral';
               chapters = wcChapters;
+              newMatchedTitle = wcMatched?.title;
               hasDmcaGap = false;
               autoFallbackMsg =
                   'Capítulos completos carregados via WeebCentral (EN)';
@@ -266,6 +320,7 @@ class _MangaDetailTemplateState extends ConsumerState<MangaDetailTemplate> {
       setState(() {
         _activeChapterSourceId = resolvedSourceId;
         _autoFallbackMessage = autoFallbackMsg;
+        _matchedAltTitle = newMatchedTitle;
         if (newNativePtSynopsis != null && newNativePtSynopsis.isNotEmpty) {
           _nativePtBrSynopsis = newNativePtSynopsis;
         }
@@ -511,13 +566,45 @@ class _MangaDetailTemplateState extends ConsumerState<MangaDetailTemplate> {
                           ),
                         ],
                         const SizedBox(height: 5),
-                        Text(
-                          '${manga.statusLabelPt} • ${manga.contentType.label} • ${manga.sourceDisplayName}',
-                          style: const TextStyle(
-                            color: SwBrandColors.primary,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                          ),
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                '${manga.statusLabelPt} • ${manga.contentType.label} • ${manga.sourceDisplayName}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: SwBrandColors.primary,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            if (manga.isAdult) ...[
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                  vertical: 1,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: SwSurfaceColors.pill,
+                                  borderRadius: BorderRadius.circular(4),
+                                  border: Border.all(
+                                    color: SwSurfaceColors.cardBorder,
+                                  ),
+                                ),
+                                child: const Text(
+                                  '18+',
+                                  style: TextStyle(
+                                    color: SwNeutralColors.gray400,
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                         const SizedBox(height: 12),
                         Row(
@@ -663,8 +750,8 @@ class _MangaDetailTemplateState extends ConsumerState<MangaDetailTemplate> {
                                       ),
                                       child: Text(
                                         _showOriginalSynopsis
-                                            ? 'Ver sinopse PT-BR (MangaLivre)'
-                                            : 'Sinopse PT-BR (MangaLivre) • Ver original',
+                                            ? 'Ver sinopse PT-BR (${_sourceLabel(_activeChapterSourceId)})'
+                                            : 'Sinopse PT-BR (${_sourceLabel(_activeChapterSourceId)}) • Ver original',
                                         style: const TextStyle(
                                           color: SwBrandColors.primary,
                                           fontSize: 11,
@@ -701,38 +788,45 @@ class _MangaDetailTemplateState extends ConsumerState<MangaDetailTemplate> {
             ),
 
           SliverToBoxAdapter(
-            child: SizedBox(
-              height: 36,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                children: [
-                  for (final src in const [
-                    ('mangadex', 'MangaDex'),
-                    ('mangalivre', 'MangaLivre (PT-BR)'),
-                    ('weebcentral', 'WeebCentral (EN)'),
-                  ])
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: ChoiceChip(
-                        label: Text(src.$2),
-                        selected: _activeChapterSourceId == src.$1,
-                        visualDensity: VisualDensity.compact,
-                        selectedColor: SwBrandColors.primary,
-                        backgroundColor: SwSurfaceColors.card,
-                        labelStyle: TextStyle(
-                          color: _activeChapterSourceId == src.$1
-                              ? const Color(0xFF05131E)
-                              : SwNeutralColors.gray300,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
+            child: Builder(
+              builder: (context) {
+                final customSources = ref.watch(customMangaSourcesProvider);
+                final allSources = <(String, String)>[
+                  const ('mangadex', 'MangaDex'),
+                  const ('mangalivre', 'MangaLivre (PT-BR)'),
+                  const ('weebcentral', 'WeebCentral (EN)'),
+                  for (final c in customSources) (c.sourceId, c.name),
+                ];
+                return SizedBox(
+                  height: 36,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    children: [
+                      for (final src in allSources)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: ChoiceChip(
+                            label: Text(src.$2),
+                            selected: _activeChapterSourceId == src.$1,
+                            visualDensity: VisualDensity.compact,
+                            selectedColor: SwBrandColors.primary,
+                            backgroundColor: SwSurfaceColors.card,
+                            labelStyle: TextStyle(
+                              color: _activeChapterSourceId == src.$1
+                                  ? const Color(0xFF05131E)
+                                  : SwNeutralColors.gray300,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                            ),
+                            shape: const StadiumBorder(),
+                            onSelected: (_) => _switchChapterSource(src.$1),
+                          ),
                         ),
-                        shape: const StadiumBorder(),
-                        onSelected: (_) => _switchChapterSource(src.$1),
-                      ),
-                    ),
-                ],
-              ),
+                    ],
+                  ),
+                );
+              },
             ),
           ),
 
@@ -816,6 +910,25 @@ class _MangaDetailTemplateState extends ConsumerState<MangaDetailTemplate> {
                       ],
                     ),
                   ],
+                ),
+              ),
+            ),
+
+          if (_matchedAltTitle != null &&
+              _matchedAltTitle!.isNotEmpty &&
+              _activeChapterSourceId != widget.manga.sourceId)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
+                child: Text(
+                  'Fonte: ${_sourceLabel(_activeChapterSourceId)} • $_matchedAltTitle',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: SwNeutralColors.gray400,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             ),
@@ -921,7 +1034,7 @@ class _MangaDetailTemplateState extends ConsumerState<MangaDetailTemplate> {
               child: SwEmptyState(
                 icon: Icons.menu_book_outlined,
                 message:
-                    'Nenhum capítulo encontrado em ${_sourceLabel(_activeChapterSourceId)}.\nTente alternar a fonte acima.',
+                    'Nenhuma obra correspondente encontrada em ${_sourceLabel(_activeChapterSourceId)}.',
               ),
             )
           else if (_isGrid)

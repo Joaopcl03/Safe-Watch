@@ -3,11 +3,15 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:safe_watch/core/routes/app_route.dart';
 import 'package:safe_watch/features/reading/controllers/reading_library_controller.dart';
+import 'package:safe_watch/main.dart';
+import 'package:safe_watch/features/reading/models/custom_manga_source_config.dart';
 import 'package:safe_watch/features/reading/models/manga_chapter_model.dart';
 import 'package:safe_watch/features/reading/models/manga_model.dart';
 import 'package:safe_watch/features/reading/models/reading_item_model.dart';
 import 'package:safe_watch/features/reading/repositories/html_parse_utils.dart';
+import 'package:safe_watch/features/reading/repositories/madara_manga_source.dart';
 import 'package:safe_watch/features/reading/repositories/manga_ptbr_helper.dart';
 import 'package:safe_watch/features/reading/repositories/manga_source_interface.dart';
 import 'package:safe_watch/features/reading/repositories/mangadex_manga_source.dart';
@@ -15,6 +19,7 @@ import 'package:safe_watch/features/reading/repositories/mangalivre_manga_source
 import 'package:safe_watch/features/reading/repositories/reading_library_repository.dart';
 import 'package:safe_watch/features/reading/repositories/weebcentral_manga_source.dart';
 import 'package:safe_watch/features/reading/templates/manga_detail_template.dart';
+import 'package:safe_watch/features/reading/templates/manga_reader_template.dart';
 import 'package:safe_watch/features/reading/templates/reading_template.dart';
 import 'package:safe_watch/features/watched_list/repositories/watched_list_repository.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -59,6 +64,7 @@ class _FakeAltMangaSource implements MangaSourceInterface {
   Future<List<MangaModel>> getPopular({
     List<String>? originalLanguages,
     bool allowErotica = false,
+    bool adultOnly = false,
     String preferredLanguage = 'both',
     String orderField = 'followedCount',
     int limit = 18,
@@ -70,6 +76,7 @@ class _FakeAltMangaSource implements MangaSourceInterface {
     String query, {
     String? originalLanguageFilter,
     bool allowErotica = false,
+    bool adultOnly = false,
     String preferredLanguage = 'both',
     int limit = 20,
   }) async =>
@@ -87,9 +94,10 @@ class _FakeTranslator extends MangaSynopsisTranslator {
 }
 
 class _FakeMangaSource implements MangaSourceInterface {
-  _FakeMangaSource(this._chapters);
+  _FakeMangaSource(this._chapters, {this.detailsTitle = 'Test Manhwa'});
 
   final List<MangaChapterModel> _chapters;
+  final String detailsTitle;
 
   @override
   String get displayName => 'MangaDex';
@@ -118,15 +126,15 @@ class _FakeMangaSource implements MangaSourceInterface {
 
   @override
   Future<MangaModel> getMangaDetails(String mangaId) async {
-    return const MangaModel(
-      id: 'm1',
+    return MangaModel(
+      id: mangaId,
       sourceId: 'mangadex',
-      title: 'Test Manhwa',
+      title: detailsTitle,
       description: 'Um herói sobe de nível.',
       author: 'Autor X',
       status: 'ongoing',
       originalLanguage: 'ko',
-      tags: ['Ação', 'Fantasia'],
+      tags: const ['Ação', 'Fantasia'],
     );
   }
 
@@ -134,6 +142,7 @@ class _FakeMangaSource implements MangaSourceInterface {
   Future<List<MangaModel>> getPopular({
     List<String>? originalLanguages,
     bool allowErotica = false,
+    bool adultOnly = false,
     String preferredLanguage = 'both',
     String orderField = 'followedCount',
     int limit = 18,
@@ -145,6 +154,7 @@ class _FakeMangaSource implements MangaSourceInterface {
     String query, {
     String? originalLanguageFilter,
     bool allowErotica = false,
+    bool adultOnly = false,
     String preferredLanguage = 'both',
     int limit = 20,
   }) async =>
@@ -575,6 +585,384 @@ void main() {
       final filtered = swFilterOutAddedManga(candidates, library);
       expect(filtered.map((m) => m.title).toList(), ['Nano Machine']);
     });
+
+    test('isAdult detects erotica/pornographic and persists through JSON and merge', () {
+      const safe = MangaModel(id: '1', sourceId: 'mangadex', title: 'Safe');
+      const erotica = MangaModel(
+        id: '2',
+        sourceId: 'mangadex',
+        title: 'Mature',
+        contentRating: 'erotica',
+      );
+      const porno = MangaModel(
+        id: '3',
+        sourceId: 'mangadex',
+        title: 'Adult',
+        contentRating: 'pornographic',
+      );
+      expect(safe.isAdult, isFalse);
+      expect(erotica.isAdult, isTrue);
+      expect(porno.isAdult, isTrue);
+
+      final item = ReadingItemModel.fromManga(porno);
+      final roundTrip = ReadingItemModel.fromJson(item.toJson());
+      expect(roundTrip.isAdult, isTrue);
+      expect(roundTrip.toManga().isAdult, isTrue);
+
+      final merged = mergeReadingItems(
+        ReadingItemModel.fromManga(safe),
+        ReadingItemModel.fromManga(erotica).copyWith(title: 'Safe'),
+      );
+      expect(merged.isAdult, isTrue);
+    });
+
+    testWidgets('ReadingTemplate +18 tab gates content and separates adult library',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final repo = ReadingLibraryRepository(prefs: prefs);
+      await repo.saveItems([
+        const ReadingItemModel(
+          id: 'mangadex:normal',
+          mangaId: 'normal',
+          sourceId: 'mangadex',
+          title: 'Normal Manhwa',
+          hasPtBr: true,
+          isAdult: false,
+        ),
+        const ReadingItemModel(
+          id: 'mangadex:adult',
+          mangaId: 'adult',
+          sourceId: 'mangadex',
+          title: 'Adult Manhwa',
+          hasPtBr: true,
+          isAdult: true,
+        ),
+      ]);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            readingLibraryRepositoryProvider.overrideWithValue(repo),
+            mangaSourceProvider.overrideWithValue(_FakeMangaSource(const [])),
+          ],
+          child: const MaterialApp(home: ReadingTemplate()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Biblioteca normal mostra apenas a obra normal e não exibe "+18".
+      expect(find.text('Normal Manhwa'), findsAtLeastNWidgets(1));
+      expect(find.text('Adult Manhwa'), findsNothing);
+      expect(find.text('+18'), findsNothing);
+
+      // Abre a Área Privada pelo ícone discreto de cadeado no canto superior.
+      await tester.tap(find.byTooltip('Área privada'));
+      await tester.pumpAndSettle();
+      expect(find.text('Área Privada'), findsAtLeastNWidgets(1));
+      expect(find.text('Desbloquear'), findsOneWidget);
+
+      // Desbloqueia e verifica que a obra madura aparece separada.
+      await tester.tap(find.text('Desbloquear'));
+      await tester.pumpAndSettle();
+      expect(find.text('Biblioteca (1)'), findsOneWidget);
+      expect(find.text('Adult Manhwa'), findsAtLeastNWidgets(1));
+      expect(find.text('Normal Manhwa'), findsNothing);
+    });
+  });
+
+  group('Custom WordPress / Madara source connector', () {
+    test('normalizes URLs and parses search, details, chapters, and UTF-8 images',
+        () {
+      expect(
+        normalizeCustomSourceUrl('example-madara.test///'),
+        'https://example-madara.test',
+      );
+      const config = CustomMangaSourceConfig(
+        id: 'test1',
+        name: 'Fonte PT-BR',
+        baseUrl: 'https://example-madara.test/',
+        isPtBr: true,
+        isPrivate: true,
+      );
+
+      const searchHtml = '''
+      <body>
+        <div class="page-item-detail manga">
+          <div class="item-thumb">
+            <a href="https://example-madara.test/manhwa/obra-exemplo/" title="Obra Exemplo PT">
+              <img data-src="https://example-madara.test/uploads/capa.webp" src="https://example-madara.test/themes/madara/images/dflazy.jpg" alt="Obra Exemplo">
+            </a>
+          </div>
+        </div>
+      </body>
+      ''';
+      final search = MadaraMangaSource.parseSearchHtml(
+        searchHtml,
+        config: config,
+      );
+      expect(search.length, 1);
+      expect(search.first.id, 'manhwa/obra-exemplo');
+      expect(search.first.title, 'Obra Exemplo PT');
+      expect(
+        search.first.coverThumbUrl,
+        'https://example-madara.test/uploads/capa.webp',
+      );
+      expect(search.first.isAdult, isTrue);
+      expect(search.first.hasPtBr, isTrue);
+      expect(search.first.sourceDisplayName, 'Fonte externa');
+
+      const detailsHtml = '''
+      <div class="post-title"><h1>Obra Exemplo PT</h1></div>
+      <div class="summary_image"><img data-src="https://example-madara.test/uploads/full.webp"></div>
+      <div class="summary__content"><p>Sinopse em português.</p></div>
+      <div class="genres-content"><a href="#">Action</a><a href="#">Fantasy</a></div>
+      ''';
+      final details = MadaraMangaSource.parseDetailsHtml(
+        detailsHtml,
+        mangaId: 'manhwa/obra-exemplo',
+        config: config,
+      );
+      expect(details.description, 'Sinopse em português.');
+      expect(details.descriptionLanguage, 'pt-br');
+      expect(details.tags, ['Ação', 'Fantasia']);
+
+      const chHtml = '''
+      <li class="wp-manga-chapter">
+        <a href="https://example-madara.test/manhwa/obra-exemplo/capitulo-2/">Capítulo 2</a>
+      </li>
+      <li class="wp-manga-chapter">
+        <a href="https://example-madara.test/manhwa/obra-exemplo/capitulo-1/">Capítulo 1</a>
+      </li>
+      ''';
+      final chapters = MadaraMangaSource.parseChaptersHtml(
+        chHtml,
+        mangaId: 'manhwa/obra-exemplo',
+        config: config,
+      );
+      expect(chapters.map((c) => c.chapter).toList(), ['1', '2']);
+      expect(chapters.first.id, 'manhwa/obra-exemplo/capitulo-1');
+      expect(chapters.first.language, 'pt-br');
+
+      const readerHtml = '''
+      <body>
+        <div class="reading-content">
+          <img id="image-0" data-src=" https://example-madara.test/wp-content/uploads/Capítulo-01-Português_1.webp" class="wp-manga-chapter-img">
+          <img id="image-1" data-src="https://example-madara.test/wp-content/uploads/02.webp" class="wp-manga-chapter-img">
+        </div>
+      </body>
+      ''';
+      final imgs = MadaraMangaSource.parseChapterImagesHtml(
+        readerHtml,
+        baseUrl: config.normalizedBaseUrl,
+      );
+      expect(imgs.length, 2);
+      expect(imgs.first, contains('Cap%C3%ADtulo-01-Portugu%C3%AAs_1.webp'));
+      expect(imgs.last, 'https://example-madara.test/wp-content/uploads/02.webp');
+    });
+
+    test('swPickBestMangaMatch rejects unrelated titles and matches altTitles',
+        () {
+      const unrelated = MangaModel(
+        id: 'other',
+        sourceId: 'mangalivre',
+        title: 'Uma Coelha Gigante Tá Gostando de Mim',
+      );
+      const exact = MangaModel(
+        id: 'manhwa/sleep',
+        sourceId: 'custom:1',
+        title: 'Tenho que Dormir com uma Desconhecida?',
+        altTitles: ['I Have To Sleep With A Stranger'],
+      );
+
+      // Rejeita obra sem relação (impede bug do título alternativo errado).
+      expect(
+        swPickBestMangaMatch(
+          const [unrelated],
+          'Tenho que Dormir com uma Desconhecida?',
+        ),
+        isNull,
+      );
+      // Encontra correspondência exata.
+      expect(
+        swPickBestMangaMatch(
+          const [unrelated, exact],
+          'Tenho que Dormir com uma Desconhecida?',
+        )?.id,
+        'manhwa/sleep',
+      );
+      // Reconhece pelo altTitle em inglês.
+      expect(
+        swPickBestMangaMatch(
+          const [unrelated, exact],
+          'I Have to Sleep With a Stranger?',
+        )?.id,
+        'manhwa/sleep',
+      );
+    });
+
+    test('Madara extracts English altTitle from cover alt and merges with MangaDex',
+        () {
+      const config = CustomMangaSourceConfig(
+        id: 'test1',
+        name: 'Fonte PT-BR',
+        baseUrl: 'https://example-madara.test',
+        isPtBr: true,
+        isPrivate: true,
+      );
+      const searchHtml = '''
+      <body>
+        <div class="page-item-detail manga">
+          <div class="item-thumb">
+            <a href="https://example-madara.test/manhwa/obra-pt/" title="Tenho que Dormir com uma Desconhecida?">
+              <img data-src="https://example-madara.test/capa.webp" alt="I Have To Sleep With A Stranger portugues">
+            </a>
+          </div>
+        </div>
+      </body>
+      ''';
+      final parsed = MadaraMangaSource.parseSearchHtml(
+        searchHtml,
+        config: config,
+      );
+      expect(parsed.first.altTitles, contains('I Have To Sleep With A Stranger'));
+
+      final deduped = deduplicateReadingItems([
+        const ReadingItemModel(
+          id: 'mangadex:uuid-sleep',
+          mangaId: 'uuid-sleep',
+          sourceId: 'mangadex',
+          title: 'I Have to Sleep With a Stranger?',
+          hasPtBr: false,
+          isAdult: true,
+        ),
+        ReadingItemModel.fromManga(parsed.first),
+      ]);
+      expect(deduped.length, 1);
+      expect(deduped.first.isPtBrAvailable, isTrue);
+      expect(deduped.first.isAdult, isTrue);
+      expect(
+        deduped.first.allTitles.any(
+          (t) => t.toLowerCase().contains('dormir com uma desconhecida'),
+        ),
+        isTrue,
+      );
+    });
+
+    test(
+        'parseChaptersHtml preserves full URL for cross-host mirrors and rewrites image origins',
+        () {
+      const config = CustomMangaSourceConfig(
+        id: 'test1',
+        name: 'Fonte PT-BR',
+        baseUrl: 'https://example-madara.test',
+        isPtBr: true,
+        isPrivate: true,
+      );
+      const chHtml = '''
+      <li class="wp-manga-chapter">
+        <a href="https://example-madara.test/manhwa/obra/capitulo-1/">Capítulo 1</a>
+      </li>
+      <li class="wp-manga-chapter">
+        <a href="https://mirror-madara.test/manhwa/obra-alt/capitulo-2/">Capítulo 2</a>
+      </li>
+      ''';
+      final chapters = MadaraMangaSource.parseChaptersHtml(
+        chHtml,
+        mangaId: 'manhwa/obra',
+        config: config,
+      );
+      expect(chapters.length, 2);
+      expect(chapters.first.id, 'manhwa/obra/capitulo-1');
+      expect(
+        chapters.last.id,
+        'https://mirror-madara.test/manhwa/obra-alt/capitulo-2',
+      );
+
+      final rewritten = MadaraMangaSource.rewriteImageOrigin(
+        const [
+          'https://mirror-madara.test/wp-content/uploads/Cap%C3%ADtulo-01_1.webp',
+          'https://other-cdn.test/uploads/02.webp',
+        ],
+        'https://mirror-madara.test',
+        'https://img.example-madara.test',
+      );
+      expect(
+        rewritten.first,
+        'https://img.example-madara.test/wp-content/uploads/Cap%C3%ADtulo-01_1.webp',
+      );
+      expect(rewritten.last, 'https://other-cdn.test/uploads/02.webp');
+    });
+
+    testWidgets(
+        'GoRouter flow opens PrivateReadingTemplate, adds source, opens detail, and pops cleanly',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final repo = ReadingLibraryRepository(prefs: prefs);
+      await repo.saveItems([
+        const ReadingItemModel(
+          id: 'mangadex:priv1',
+          mangaId: 'priv1',
+          sourceId: 'mangadex',
+          title: 'Private Test Work',
+          hasPtBr: false,
+          isAdult: true,
+        ),
+      ]);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            readingLibraryRepositoryProvider.overrideWithValue(repo),
+            mangaSourceProvider.overrideWithValue(_FakeMangaSource(const [])),
+            mangaSynopsisTranslatorProvider.overrideWithValue(_FakeTranslator()),
+          ],
+          child: const SafeWatchApp(initialLocation: SwRoutes.reading),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Abre Área Privada via GoRouter
+      await tester.tap(find.byTooltip('Área privada'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Desbloquear'));
+      await tester.pumpAndSettle();
+      expect(find.text('Biblioteca (1)'), findsOneWidget);
+
+      // Troca para Descobrir e adiciona fonte fictícia
+      await tester.tap(find.text('Descobrir'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Fonte'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Nome da fonte'),
+        'Fonte Teste',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextField, 'URL do site (WordPress / Madara)'),
+        'https://example-madara.test',
+      );
+      await tester.tap(find.text('SALVAR'));
+      await tester.pumpAndSettle();
+      expect(find.text('Fonte Teste'), findsOneWidget);
+
+      // Volta para Biblioteca, abre detalhes e retorna sem erros de navegação
+      await tester.tap(find.text('Biblioteca (1)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Private Test Work').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Detalhes da Obra'), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Área Privada'), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('MINHA BIBLIOTECA'), findsOneWidget);
+    });
   });
 
   group('ReadingItemModel and backup JSON integration', () {
@@ -720,7 +1108,12 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          mangaSourceProvider.overrideWithValue(_FakeMangaSource(dexChapters)),
+          mangaSourceProvider.overrideWithValue(
+            _FakeMangaSource(
+              dexChapters,
+              detailsTitle: "Omniscient Reader's Viewpoint",
+            ),
+          ),
           mangaLivreSourceProvider.overrideWithValue(
             _FakeAltMangaSource(
               sourceId: 'mangalivre',
@@ -750,5 +1143,133 @@ void main() {
       find.text('Capítulos completos carregados via MangaLivre (PT-BR)'),
       findsOneWidget,
     );
+    expect(find.text('Título alternativo'), findsNothing);
+    expect(find.text('BUSCAR TÍTULO ALTERNATIVO'), findsNothing);
   });
+
+  testWidgets(
+      'MangaReaderTemplate keeps end-of-chapter next button reachable when images fail',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    const manga = MangaModel(
+      id: 'm-broken',
+      sourceId: 'mangalivre',
+      title: 'Broken Chapter Test',
+      originalLanguage: 'ko',
+    );
+    const chapters = [
+      MangaChapterModel(
+        id: 'ch-22',
+        mangaId: 'm-broken',
+        chapter: '22',
+        language: 'pt-br',
+        pages: -1,
+      ),
+      MangaChapterModel(
+        id: 'ch-23',
+        mangaId: 'm-broken',
+        chapter: '23',
+        language: 'pt-br',
+        pages: -1,
+      ),
+    ];
+
+    final failingSource = _FakeBrokenPagesSource();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          mangaLivreSourceProvider.overrideWithValue(failingSource),
+        ],
+        child: const MaterialApp(
+          home: MangaReaderTemplate(
+            args: MangaReaderArgs(
+              manga: manga,
+              chaptersAsc: chapters,
+              initialIndex: 0,
+              chapterSourceId: 'mangalivre',
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(
+        'As imagens deste capítulo estão indisponíveis no servidor externo.',
+      ),
+      findsOneWidget,
+    );
+
+    // Rola até o fim do capítulo sem travar nem voltar ao topo.
+    await tester.scrollUntilVisible(
+      find.text('Fim do capítulo 22'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Fim do capítulo 22'), findsOneWidget);
+    expect(find.text('PRÓXIMO CAPÍTULO (23)'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('PRÓXIMO CAPÍTULO (23)'));
+    await tester.tap(find.text('PRÓXIMO CAPÍTULO (23)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Cap. 23 • PT-BR'), findsOneWidget);
+  });
+}
+
+class _FakeBrokenPagesSource implements MangaSourceInterface {
+  @override
+  String get sourceId => 'mangalivre';
+
+  @override
+  String get displayName => 'MangaLivre (PT-BR)';
+
+  @override
+  Future<MangaChapterPages> getChapterPages(String chapterId) async =>
+      const MangaChapterPages.direct([
+        'https://invalid.example.test/1.webp',
+        'https://invalid.example.test/2.webp',
+        'https://invalid.example.test/3.webp',
+        'https://invalid.example.test/4.webp',
+        'https://invalid.example.test/5.webp',
+      ]);
+
+  @override
+  Future<List<MangaChapterModel>> getChapters(
+    String mangaId, {
+    String preferredLanguage = 'both',
+    bool allowErotica = false,
+  }) async =>
+      const [];
+
+  @override
+  Future<MangaModel> getMangaDetails(String mangaId) async => MangaModel(
+        id: mangaId,
+        sourceId: sourceId,
+        title: 'Broken Chapter Test',
+      );
+
+  @override
+  Future<List<MangaModel>> getPopular({
+    List<String>? originalLanguages,
+    bool allowErotica = false,
+    bool adultOnly = false,
+    String preferredLanguage = 'both',
+    String orderField = 'followedCount',
+    int limit = 18,
+  }) async =>
+      const [];
+
+  @override
+  Future<List<MangaModel>> searchManga(
+    String query, {
+    String? originalLanguageFilter,
+    bool allowErotica = false,
+    bool adultOnly = false,
+    String preferredLanguage = 'both',
+    int limit = 20,
+  }) async =>
+      const [];
 }

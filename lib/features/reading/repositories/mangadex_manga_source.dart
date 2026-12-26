@@ -25,9 +25,12 @@ class MangaDexMangaSource implements MangaSourceInterface {
         _ => const ['pt-br', 'en'],
       };
 
-  List<String> _ratingsFor(bool allowErotica) => allowErotica
-      ? const ['safe', 'suggestive', 'erotica']
-      : const ['safe', 'suggestive'];
+  List<String> _ratingsFor(bool allowErotica, {bool adultOnly = false}) {
+    if (adultOnly) return const ['erotica', 'pornographic'];
+    return allowErotica
+        ? const ['safe', 'suggestive', 'erotica', 'pornographic']
+        : const ['safe', 'suggestive'];
+  }
 
   List<MangaModel> _parseMangaList(Map<String, dynamic> response) {
     final data = response['data'] as List<dynamic>? ?? const [];
@@ -42,6 +45,7 @@ class MangaDexMangaSource implements MangaSourceInterface {
     String query, {
     String? originalLanguageFilter,
     bool allowErotica = false,
+    bool adultOnly = false,
     String preferredLanguage = 'both',
     int limit = 20,
   }) async {
@@ -52,7 +56,7 @@ class MangaDexMangaSource implements MangaSourceInterface {
           originalLanguageFilter != null && originalLanguageFilter.isNotEmpty
               ? [originalLanguageFilter]
               : null,
-      contentRatings: _ratingsFor(allowErotica),
+      contentRatings: _ratingsFor(allowErotica, adultOnly: adultOnly),
       orderField: 'relevance',
       limit: limit,
     );
@@ -63,6 +67,7 @@ class MangaDexMangaSource implements MangaSourceInterface {
   Future<List<MangaModel>> getPopular({
     List<String>? originalLanguages,
     bool allowErotica = false,
+    bool adultOnly = false,
     String preferredLanguage = 'both',
     String orderField = 'followedCount',
     int limit = 18,
@@ -70,7 +75,7 @@ class MangaDexMangaSource implements MangaSourceInterface {
     final response = await _client.searchManga(
       languages: _langsFor(preferredLanguage),
       originalLanguages: originalLanguages,
-      contentRatings: _ratingsFor(allowErotica),
+      contentRatings: _ratingsFor(allowErotica, adultOnly: adultOnly),
       orderField: orderField,
       limit: limit,
     );

@@ -56,6 +56,7 @@ class WeebCentralMangaSource implements MangaSourceInterface {
     String query, {
     String? originalLanguageFilter,
     bool allowErotica = false,
+    bool adultOnly = false,
     String preferredLanguage = 'both',
     int limit = 20,
   }) async {
@@ -70,14 +71,17 @@ class WeebCentralMangaSource implements MangaSourceInterface {
         'order': 'Descending',
         'official': 'Any',
         'anime': 'Any',
-        'adult': allowErotica ? 'Any' : 'False',
+        'adult': adultOnly ? 'True' : (allowErotica ? 'Any' : 'False'),
         'display_mode': 'Full Display',
         if (type != null) 'included_type': type,
       };
       final html = await _getHtml('/search/data', query: params);
       final parsed = parseSearchHtml(html);
       if (parsed.isNotEmpty) {
-        return parsed.take(limit).toList();
+        final slice = parsed.take(limit);
+        return adultOnly
+            ? slice.map((m) => m.copyWith(contentRating: 'erotica')).toList()
+            : slice.toList();
       }
     }
     return const [];
@@ -87,6 +91,7 @@ class WeebCentralMangaSource implements MangaSourceInterface {
   Future<List<MangaModel>> getPopular({
     List<String>? originalLanguages,
     bool allowErotica = false,
+    bool adultOnly = false,
     String preferredLanguage = 'both',
     String orderField = 'followedCount',
     int limit = 18,
@@ -104,12 +109,15 @@ class WeebCentralMangaSource implements MangaSourceInterface {
       'order': 'Descending',
       'official': 'Any',
       'anime': 'Any',
-      'adult': allowErotica ? 'Any' : 'False',
+      'adult': adultOnly ? 'True' : (allowErotica ? 'Any' : 'False'),
       'display_mode': 'Full Display',
       if (type != null) 'included_type': type,
     };
     final html = await _getHtml('/search/data', query: params);
-    return parseSearchHtml(html).take(limit).toList();
+    final slice = parseSearchHtml(html).take(limit);
+    return adultOnly
+        ? slice.map((m) => m.copyWith(contentRating: 'erotica')).toList()
+        : slice.toList();
   }
 
   @override
@@ -231,6 +239,26 @@ class WeebCentralMangaSource implements MangaSourceInterface {
       }
     }
 
+    final altTitles = <String>[];
+    final assocSection = RegExp(
+      r'Associated Name\(s\)</strong>\s*<ul[^>]*>([\s\S]*?)</ul>',
+      caseSensitive: false,
+    ).firstMatch(html);
+    if (assocSection != null) {
+      final normTitle = normalizeMangaTitleKey(title);
+      for (final m
+          in RegExp(r'<li[^>]*>([\s\S]*?)</li>').allMatches(assocSection.group(1)!)) {
+        final alt = stripHtmlTags(m.group(1)!);
+        final key = normalizeMangaTitleKey(alt);
+        if (alt.isNotEmpty &&
+            key.isNotEmpty &&
+            key != normTitle &&
+            !altTitles.any((e) => normalizeMangaTitleKey(e) == key)) {
+          altTitles.add(alt);
+        }
+      }
+    }
+
     var status = '';
     if (RegExp(r'Status</strong>[\s\S]*?Ongoing', caseSensitive: false)
         .hasMatch(html)) {
@@ -252,6 +280,18 @@ class WeebCentralMangaSource implements MangaSourceInterface {
       origLang = 'zh';
     }
 
+    final isAdultContent = RegExp(
+          r'Adult</strong>[\s\S]{0,120}?Yes',
+          caseSensitive: false,
+        ).hasMatch(html) ||
+        tags.any((t) {
+          final lower = t.toLowerCase();
+          return lower == 'adult' ||
+              lower == 'smut' ||
+              lower == 'hentai' ||
+              lower == 'erotica';
+        });
+
     return MangaModel(
       id: mangaId,
       sourceId: 'weebcentral',
@@ -265,8 +305,10 @@ class WeebCentralMangaSource implements MangaSourceInterface {
       author: author,
       status: status,
       originalLanguage: origLang,
+      contentRating: isAdultContent ? 'erotica' : 'safe',
       tags: tags,
       hasPtBr: false,
+      altTitles: altTitles,
     );
   }
 
