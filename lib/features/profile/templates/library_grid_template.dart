@@ -49,10 +49,22 @@ class LibraryGridTemplate extends ConsumerStatefulWidget {
 
 class _LibraryGridTemplateState extends ConsumerState<LibraryGridTemplate> {
   _SortOption _sort = _SortOption.lastWatched;
-  _ProgressFilter _filter = _ProgressFilter.all;
+  Set<_ProgressFilter> _selectedFilters = {};
 
   bool get _isTv => widget.mediaType == MediaType.tv;
   bool get _showProgressFilter => _isTv || !widget.favoritesOnly;
+
+  bool _matchesFilter(WatchedItemModel i, _ProgressFilter f) => switch (f) {
+        _ProgressFilter.all => true,
+        _ProgressFilter.watching =>
+          i.hasStarted && !i.isCompleted && !i.isArchived,
+        _ProgressFilter.notStarted => !i.hasStarted && !i.isArchived,
+        _ProgressFilter.upToDate => i.isCompleted && i.isInProduction,
+        _ProgressFilter.watched =>
+          _isTv ? i.isCompleted : i.status == WatchedStatus.watched,
+        _ProgressFilter.unwatched => i.status != WatchedStatus.watched,
+        _ProgressFilter.archived => i.isArchived,
+      };
 
   List<WatchedItemModel> _apply(List<WatchedItemModel> all) {
     var list = all.where((i) {
@@ -61,19 +73,10 @@ class _LibraryGridTemplateState extends ConsumerState<LibraryGridTemplate> {
       return true;
     }).toList();
 
-    if (_showProgressFilter) {
-      list = list.where((i) {
-        return switch (_filter) {
-          _ProgressFilter.all => true,
-          _ProgressFilter.watching => i.hasStarted && !i.isCompleted && !i.isArchived,
-          _ProgressFilter.notStarted => !i.hasStarted && !i.isArchived,
-          _ProgressFilter.upToDate => i.isCompleted && i.isInProduction,
-          _ProgressFilter.watched =>
-            _isTv ? i.isCompleted : i.status == WatchedStatus.watched,
-          _ProgressFilter.unwatched => i.status != WatchedStatus.watched,
-          _ProgressFilter.archived => i.isArchived,
-        };
-      }).toList();
+    if (_showProgressFilter && _selectedFilters.isNotEmpty) {
+      list = list
+          .where((i) => _selectedFilters.any((f) => _matchesFilter(i, f)))
+          .toList();
     }
 
     switch (_sort) {
@@ -100,7 +103,7 @@ class _LibraryGridTemplateState extends ConsumerState<LibraryGridTemplate> {
 
   Future<void> _openFilterSheet() async {
     var tempSort = _sort;
-    var tempFilter = _filter;
+    var tempFilters = Set<_ProgressFilter>.from(_selectedFilters);
 
     final options = _isTv
         ? const [
@@ -178,40 +181,61 @@ class _LibraryGridTemplateState extends ConsumerState<LibraryGridTemplate> {
                   ),
                   const SizedBox(height: 6),
                   for (final f in options)
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      dense: true,
-                      title: Text(
-                        f.label,
-                        style: const TextStyle(
-                          color: SwNeutralColors.white,
-                          fontSize: 16,
-                        ),
-                      ),
-                      trailing: Container(
-                        width: 26,
-                        height: 26,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: tempFilter == f
-                              ? SwBrandColors.primary
-                              : Colors.transparent,
-                          border: Border.all(
-                            color: tempFilter == f
-                                ? SwBrandColors.primary
-                                : SwNeutralColors.gray500,
-                            width: 1.5,
+                    Builder(
+                      builder: (_) {
+                        final isAll = f == _ProgressFilter.all;
+                        final isSelected = isAll
+                            ? tempFilters.isEmpty
+                            : tempFilters.contains(f);
+                        return ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          dense: true,
+                          title: Text(
+                            f.label,
+                            style: const TextStyle(
+                              color: SwNeutralColors.white,
+                              fontSize: 16,
+                            ),
                           ),
-                        ),
-                        child: tempFilter == f
-                            ? const Icon(
-                                Icons.check,
-                                size: 16,
-                                color: SwNeutralColors.black,
-                              )
-                            : null,
-                      ),
-                      onTap: () => setModalState(() => tempFilter = f),
+                          trailing: Container(
+                            width: 26,
+                            height: 26,
+                            decoration: BoxDecoration(
+                              shape: isAll
+                                  ? BoxShape.circle
+                                  : BoxShape.rectangle,
+                              borderRadius: isAll
+                                  ? null
+                                  : BorderRadius.circular(6),
+                              color: isSelected
+                                  ? SwBrandColors.primary
+                                  : Colors.transparent,
+                              border: Border.all(
+                                color: isSelected
+                                    ? SwBrandColors.primary
+                                    : SwNeutralColors.gray500,
+                                width: 1.5,
+                              ),
+                            ),
+                            child: isSelected
+                                ? const Icon(
+                                    Icons.check,
+                                    size: 16,
+                                    color: SwNeutralColors.black,
+                                  )
+                                : null,
+                          ),
+                          onTap: () => setModalState(() {
+                            if (isAll) {
+                              tempFilters.clear();
+                            } else if (tempFilters.contains(f)) {
+                              tempFilters.remove(f);
+                            } else {
+                              tempFilters.add(f);
+                            }
+                          }),
+                        );
+                      },
                     ),
                 ],
                 const SizedBox(height: 16),
@@ -222,7 +246,7 @@ class _LibraryGridTemplateState extends ConsumerState<LibraryGridTemplate> {
                         onPressed: () {
                           setState(() {
                             _sort = _SortOption.lastWatched;
-                            _filter = _ProgressFilter.all;
+                            _selectedFilters = {};
                           });
                           Navigator.pop(ctx);
                         },
@@ -235,7 +259,7 @@ class _LibraryGridTemplateState extends ConsumerState<LibraryGridTemplate> {
                         onPressed: () {
                           setState(() {
                             _sort = tempSort;
-                            _filter = tempFilter;
+                            _selectedFilters = tempFilters;
                           });
                           Navigator.pop(ctx);
                         },
@@ -278,7 +302,11 @@ class _LibraryGridTemplateState extends ConsumerState<LibraryGridTemplate> {
         onPressed: _openFilterSheet,
         icon: Icon(_showProgressFilter ? Icons.tune : Icons.sort_rounded),
         label: Text(
-          _showProgressFilter ? 'FILTROS' : 'ORDENAR',
+          _showProgressFilter
+              ? (_selectedFilters.isEmpty
+                  ? 'FILTROS'
+                  : 'FILTROS (${_selectedFilters.length})')
+              : 'ORDENAR',
           style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: 0.6),
         ),
       ),
@@ -295,7 +323,9 @@ class _LibraryGridTemplateState extends ConsumerState<LibraryGridTemplate> {
                     child: Center(
                       child: SwSectionPill(
                         label: _showProgressFilter
-                            ? '${_filter.label} (${items.length})'
+                            ? (_selectedFilters.isEmpty
+                                ? 'Tudo (${items.length})'
+                                : '${_selectedFilters.map((f) => f.label).join(' + ')} (${items.length})')
                             : 'Favoritos (${items.length})',
                       ),
                     ),

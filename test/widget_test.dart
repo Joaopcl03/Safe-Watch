@@ -90,7 +90,7 @@ class _FakeWatchedListRepository implements WatchedListRepositoryInterface {
 }
 
 void main() {
-  testWidgets('SafeWatchApp renders 4 bottom nav tabs and navigates cleanly',
+  testWidgets('SafeWatchApp renders 5 bottom nav tabs and navigates cleanly',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
     await tester.pumpWidget(
@@ -107,6 +107,7 @@ void main() {
     // Bottom nav items
     expect(find.text('Séries'), findsOneWidget);
     expect(find.text('Filmes'), findsOneWidget);
+    expect(find.text('Leitura'), findsOneWidget);
     expect(find.text('Explorar'), findsOneWidget);
     expect(find.text('Perfil'), findsOneWidget);
 

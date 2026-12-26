@@ -5,6 +5,7 @@ import 'package:safe_watch/core/services/google_drive_sync_service.dart';
 import 'package:safe_watch/features/profile/controllers/custom_lists_controller.dart';
 import 'package:safe_watch/features/profile/controllers/user_profile_controller.dart';
 import 'package:safe_watch/features/profile/models/user_profile_model.dart';
+import 'package:safe_watch/features/reading/controllers/reading_library_controller.dart';
 import 'package:safe_watch/features/watched_list/controllers/watched_list_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -333,6 +334,7 @@ class GoogleDriveSyncController extends Notifier<GoogleDriveSyncState> {
           .importBackupJson(json);
       await ref.read(customListsControllerProvider.notifier).reload();
       await ref.read(userProfileControllerProvider.notifier).reload();
+      await ref.read(readingLibraryControllerProvider.notifier).reload();
 
       final nowUtc = backup.modifiedTime?.toUtc() ?? DateTime.now().toUtc();
       final prefs = await SharedPreferences.getInstance();
@@ -396,6 +398,7 @@ class GoogleDriveSyncController extends Notifier<GoogleDriveSyncState> {
     await ref.read(watchedListControllerProvider.notifier).clearAllLocalData();
     await ref.read(customListsControllerProvider.notifier).reload();
     await ref.read(userProfileControllerProvider.notifier).reload();
+    await ref.read(readingLibraryControllerProvider.notifier).reload();
     state = const GoogleDriveSyncState();
   }
 

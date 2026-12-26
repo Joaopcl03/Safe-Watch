@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:safe_watch/features/profile/models/custom_list_model.dart';
 import 'package:safe_watch/features/profile/models/user_profile_model.dart';
+import 'package:safe_watch/features/reading/repositories/reading_library_repository.dart'
+    show kPrefsReadingLibraryKey;
 import 'package:safe_watch/features/watched_list/models/watched_item_model.dart';
 import 'package:safe_watch/features/watched_list/repositories/watched_list_repository_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -229,6 +231,7 @@ class WatchedListRepository implements WatchedListRepositoryInterface {
     await prefs.remove(kPrefsUserProfileKey);
     await prefs.remove(kPrefsLastDriveSyncKey);
     await prefs.remove(kPrefsLastLocalModKey);
+    await prefs.remove(kPrefsReadingLibraryKey);
     _itemsCache = [];
     _listsCache = [];
     _profileCache = _defaultProfile();
@@ -238,12 +241,21 @@ class WatchedListRepository implements WatchedListRepositoryInterface {
   @override
   Future<String> exportBackupJson() async {
     await _ensureInitialized();
+    final prefs = await _getPrefs();
+    final rawReading = prefs.getString(kPrefsReadingLibraryKey);
+    List<dynamic> readingList = const [];
+    if (rawReading != null && rawReading.isNotEmpty) {
+      try {
+        readingList = jsonDecode(rawReading) as List<dynamic>;
+      } catch (_) {}
+    }
     return jsonEncode({
-      'version': 1,
+      'version': 2,
       'exportedAt': DateTime.now().toUtc().toIso8601String(),
       'profile': (_profileCache ?? _defaultProfile()).toJson(),
       'customLists': (_listsCache ?? const []).map((e) => e.toJson()).toList(),
       'items': (_itemsCache ?? const []).map((e) => e.toJson()).toList(),
+      'readingLibrary': readingList,
     });
   }
 
@@ -262,6 +274,12 @@ class WatchedListRepository implements WatchedListRepositoryInterface {
           UserProfileModel.fromJson(data['profile'] as Map<String, dynamic>);
     } else {
       _profileCache = _defaultProfile();
+    }
+    if (data['readingLibrary'] is List<dynamic>) {
+      await prefs.setString(
+        kPrefsReadingLibraryKey,
+        jsonEncode(data['readingLibrary']),
+      );
     }
     _initialized = true;
     await _persistAll(prefs);

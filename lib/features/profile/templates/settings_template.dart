@@ -9,6 +9,7 @@ import 'package:safe_watch/core/theme/theme.dart';
 import 'package:safe_watch/features/profile/controllers/custom_lists_controller.dart';
 import 'package:safe_watch/features/profile/controllers/google_drive_sync_controller.dart';
 import 'package:safe_watch/features/profile/controllers/user_profile_controller.dart';
+import 'package:safe_watch/features/reading/controllers/reading_library_controller.dart';
 import 'package:safe_watch/features/search/controllers/search_controller.dart';
 import 'package:safe_watch/features/watched_list/controllers/watched_list_controller.dart';
 import 'package:safe_watch/main.dart' show kPrefsTmdbApiKey;
@@ -157,6 +158,7 @@ class _SettingsTemplateState extends ConsumerState<SettingsTemplate> {
           .importBackupJson(raw);
       await ref.read(customListsControllerProvider.notifier).reload();
       await ref.read(userProfileControllerProvider.notifier).reload();
+      await ref.read(readingLibraryControllerProvider.notifier).reload();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Backup importado com sucesso!')),
@@ -200,6 +202,7 @@ class _SettingsTemplateState extends ConsumerState<SettingsTemplate> {
       await ref.read(watchedListControllerProvider.notifier).clearAllLocalData();
       await ref.read(customListsControllerProvider.notifier).reload();
       await ref.read(userProfileControllerProvider.notifier).reload();
+      await ref.read(readingLibraryControllerProvider.notifier).reload();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Dados locais limpos!')),
@@ -611,6 +614,8 @@ class _SettingsTemplateState extends ConsumerState<SettingsTemplate> {
             onTap: _confirmClearLocal,
           ),
           const Divider(height: 1),
+          _buildReadingSettingsCard(),
+          const Divider(height: 1),
           const ListTile(
             contentPadding: EdgeInsets.zero,
             leading: SwBrandIcon(size: 32),
@@ -621,6 +626,68 @@ class _SettingsTemplateState extends ConsumerState<SettingsTemplate> {
             subtitle: Text(
               'Versão 1.0.0 — Tracker pessoal inspirado no TV Time',
               style: TextStyle(color: SwNeutralColors.gray400),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildReadingSettingsCard() {
+    final readingSettings = ref.watch(readingSettingsProvider);
+    final notifier = ref.read(readingSettingsProvider.notifier);
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: SwSpacing.xs),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 6),
+            child: Text(
+              'Leitura (Mangás & Manhwas)',
+              style: TextStyle(
+                color: SwNeutralColors.white,
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Economia de dados no leitor'),
+            subtitle: const Text(
+              'Carrega imagens mais leves (dataSaver) do MangaDex',
+              style: TextStyle(color: SwNeutralColors.gray400, fontSize: 12),
+            ),
+            value: readingSettings.dataSaver,
+            onChanged: notifier.setDataSaver,
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Permitir conteúdo +18 (erotica)'),
+            subtitle: const Text(
+              'Desativado por padrão (mostra apenas safe e suggestive)',
+              style: TextStyle(color: SwNeutralColors.gray400, fontSize: 12),
+            ),
+            value: readingSettings.allowErotica,
+            onChanged: notifier.setAllowErotica,
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Idioma preferido dos capítulos'),
+            trailing: DropdownButton<String>(
+              value: readingSettings.preferredLanguage,
+              dropdownColor: SwSurfaceColors.card,
+              underline: const SizedBox.shrink(),
+              items: const [
+                DropdownMenuItem(value: 'both', child: Text('PT-BR + EN')),
+                DropdownMenuItem(value: 'pt-br', child: Text('Só PT-BR')),
+                DropdownMenuItem(value: 'en', child: Text('Só EN')),
+              ],
+              onChanged: (v) {
+                if (v != null) notifier.setPreferredLanguage(v);
+              },
             ),
           ),
         ],

@@ -96,12 +96,179 @@ class _MyListTab extends ConsumerStatefulWidget {
   ConsumerState<_MyListTab> createState() => _MyListTabState();
 }
 
+/// Calcula o deslocamento vertical (em pixels) até o cabeçalho da seção
+/// [targetIndex] em `MINHA LISTA` (exato no modo grade e estimado no modo lista).
+double swEstimateSeriesSectionOffset({
+  required List<int> itemCounts,
+  required List<bool> showProgressFlags,
+  required int targetIndex,
+  required bool isGrid,
+  required double viewportWidth,
+}) {
+  const headerHeight = 58.0; // 14 (top) + 34 (content) + 10 (bottom)
+  const gridSpacing = 5.0;
+  const gridHPadding = 12.0;
+
+  var offset = 0.0;
+  final end = targetIndex.clamp(0, itemCounts.length);
+  for (var i = 0; i < end; i++) {
+    offset += headerHeight;
+    final count = itemCounts[i];
+    if (count <= 0) continue;
+    if (isGrid) {
+      final width = (viewportWidth - 2 * gridHPadding - 2 * gridSpacing) / 3;
+      final rowExtent = width * 1.5 +
+          (showProgressFlags[i] ? SwPosterTile.progressBarHeight : 0);
+      final rows = (count + 2) ~/ 3;
+      offset += rows * rowExtent + (rows - 1) * gridSpacing;
+    } else {
+      offset += count * 108.0 - 10.0;
+    }
+  }
+  return offset;
+}
+
 class _MyListTabState extends ConsumerState<_MyListTab>
     with AutomaticKeepAliveClientMixin {
   bool _isGrid = true;
+  final ScrollController _scrollController = ScrollController();
+  final Map<String, GlobalKey> _sectionKeys = {};
 
   @override
   bool get wantKeepAlive => true;
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  GlobalKey _keyForSection(String label) =>
+      _sectionKeys.putIfAbsent(label, GlobalKey.new);
+
+  IconData _iconForSection(String label) => switch (label) {
+        'Assistir a seguir' => Icons.play_circle_outline_rounded,
+        'Sem assistir há algum tempo' => Icons.pause_circle_outline_rounded,
+        'Não iniciados' => Icons.fiber_new_outlined,
+        'Assistir depois' => Icons.watch_later_outlined,
+        'Em dia' => Icons.schedule_rounded,
+        'Concluídas' => Icons.check_circle_outline_rounded,
+        _ => Icons.layers_outlined,
+      };
+
+  Future<void> _jumpToSection(
+    List<_Section> sections,
+    int targetIndex,
+    double viewportWidth,
+  ) async {
+    if (targetIndex < 0 || targetIndex >= sections.length) return;
+    final key = _keyForSection(sections[targetIndex].label);
+    final ctx = key.currentContext;
+    if (ctx != null) {
+      await Scrollable.ensureVisible(
+        ctx,
+        alignment: 0.0,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOutCubic,
+      );
+      return;
+    }
+    if (!_scrollController.hasClients) return;
+    final rawOffset = swEstimateSeriesSectionOffset(
+      itemCounts: [for (final s in sections) s.items.length],
+      showProgressFlags: [for (final s in sections) s.showProgress],
+      targetIndex: targetIndex,
+      isGrid: _isGrid,
+      viewportWidth: viewportWidth,
+    );
+    final maxScroll = _scrollController.position.maxScrollExtent;
+    await _scrollController.animateTo(
+      rawOffset.clamp(0.0, maxScroll),
+      duration: const Duration(milliseconds: 320),
+      curve: Curves.easeOutCubic,
+    );
+    if (!mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final afterCtx = key.currentContext;
+      if (afterCtx != null) {
+        Scrollable.ensureVisible(
+          afterCtx,
+          alignment: 0.0,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+        );
+      }
+    });
+  }
+
+  void _openSectionsSheet(List<_Section> sections, double viewportWidth) {
+    showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      backgroundColor: SwSurfaceColors.cardElevated,
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(8, 2, 8, 10),
+                child: Text(
+                  'Ir para seção',
+                  style: TextStyle(
+                    color: SwNeutralColors.white,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              const Divider(height: 1),
+              for (var i = 0; i < sections.length; i++)
+                ListTile(
+                  leading: Icon(
+                    _iconForSection(sections[i].label),
+                    color: SwBrandColors.primary,
+                  ),
+                  title: Text(
+                    sections[i].label,
+                    style: const TextStyle(
+                      color: SwNeutralColors.white,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  trailing: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: SwSurfaceColors.pill,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Text(
+                      '${sections[i].items.length}',
+                      style: const TextStyle(
+                        color: SwBrandColors.primary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _jumpToSection(sections, i, viewportWidth);
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   bool get _isTv => widget.mediaType == MediaType.tv;
 
@@ -204,11 +371,14 @@ class _MyListTabState extends ConsumerState<_MyListTab>
           );
         }
 
-        return CustomScrollView(
+        final showJumpButton = _isTv && sections.length > 1;
+        final scrollView = CustomScrollView(
+          controller: _scrollController,
           slivers: [
             for (var i = 0; i < sections.length; i++) ...[
               SliverToBoxAdapter(
                 child: _SectionHeaderRow(
+                  key: _keyForSection(sections[i].label),
                   label: sections[i].label,
                   trailing: i == 0
                       ? SwGridToggleButton(
@@ -223,8 +393,59 @@ class _MyListTabState extends ConsumerState<_MyListTab>
               else
                 _TvTimeItemList(section: sections[i]),
             ],
-            const SliverToBoxAdapter(child: SizedBox(height: SwSpacing.xl)),
+            SliverToBoxAdapter(
+              child: SizedBox(height: showJumpButton ? 84 : SwSpacing.xl),
+            ),
           ],
+        );
+
+        if (!showJumpButton) return scrollView;
+
+        return LayoutBuilder(
+          builder: (context, constraints) => Stack(
+            children: [
+              scrollView,
+              Positioned(
+                right: 14,
+                bottom: 14,
+                child: Material(
+                  color: SwBrandColors.primary,
+                  elevation: 4,
+                  shape: const StadiumBorder(),
+                  child: InkWell(
+                    customBorder: const StadiumBorder(),
+                    onTap: () =>
+                        _openSectionsSheet(sections, constraints.maxWidth),
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.format_list_bulleted_rounded,
+                            size: 18,
+                            color: SwNeutralColors.black,
+                          ),
+                          SizedBox(width: 6),
+                          Text(
+                            'Seções',
+                            style: TextStyle(
+                              color: SwNeutralColors.black,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         );
       },
     );
@@ -232,7 +453,7 @@ class _MyListTabState extends ConsumerState<_MyListTab>
 }
 
 class _SectionHeaderRow extends StatelessWidget {
-  const _SectionHeaderRow({required this.label, this.trailing});
+  const _SectionHeaderRow({required this.label, this.trailing, super.key});
 
   final String label;
   final Widget? trailing;

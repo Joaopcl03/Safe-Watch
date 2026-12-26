@@ -14,6 +14,7 @@ import 'package:safe_watch/features/search/templates/media_detail_template.dart'
 import 'package:safe_watch/features/search/templates/search_template.dart';
 import 'package:safe_watch/features/watched_list/controllers/watched_list_controller.dart';
 import 'package:safe_watch/features/watched_list/models/watched_item_model.dart';
+import 'package:safe_watch/features/watched_list/templates/watched_list_template.dart';
 import 'package:safe_watch/features/watched_list/repositories/watched_list_repository_interface.dart';
 import 'package:safe_watch/shared/widgets/sw_media_widgets.dart';
 
@@ -68,6 +69,19 @@ class _InMemoryRepo implements WatchedListRepositoryInterface {
   Future<void> updateWatchedItem(WatchedItemModel item) async {
     final idx = _items.indexWhere((e) => e.id == item.id);
     if (idx != -1) _items[idx] = item;
+  }
+}
+
+class _StaticSearchController extends SearchMediaController {
+  _StaticSearchController(this._results);
+  final List<MediaModel> _results;
+
+  @override
+  Future<List<MediaModel>> build() async => _results;
+
+  @override
+  Future<void> searchMedia(String query) async {
+    state = AsyncData(_results);
   }
 }
 
@@ -335,6 +349,134 @@ void main() {
       expect(find.text('Ordenar por'), findsOneWidget);
       expect(find.text('Progresso'), findsOneWidget);
       expect(find.text('Não assistido'), findsOneWidget);
+    });
+
+    testWidgets(
+        'TV LibraryGridTemplate supports selecting multiple progress filters at once',
+        (tester) async {
+      const watchingShow = WatchedItemModel(
+        id: 'watched-11-tv',
+        mediaId: 11,
+        title: 'Watching Show',
+        posterPath: '',
+        mediaType: MediaType.tv,
+        status: WatchedStatus.wantToWatch,
+        totalEpisodes: 10,
+        watchedEpisodes: {'1:1': 1},
+      );
+      const notStartedShow = WatchedItemModel(
+        id: 'watched-12-tv',
+        mediaId: 12,
+        title: 'Not Started Show',
+        posterPath: '',
+        mediaType: MediaType.tv,
+        status: WatchedStatus.wantToWatch,
+        totalEpisodes: 10,
+      );
+      const finishedShow = WatchedItemModel(
+        id: 'watched-13-tv',
+        mediaId: 13,
+        title: 'Finished Show',
+        posterPath: '',
+        mediaType: MediaType.tv,
+        status: WatchedStatus.watched,
+        showStatus: 'Ended',
+        totalEpisodes: 2,
+        watchedEpisodes: {'1:1': 1, '1:2': 1},
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            watchedListRepositoryProvider.overrideWithValue(
+              _InMemoryRepo([watchingShow, notStartedShow, finishedShow]),
+            ),
+          ],
+          child: const MaterialApp(
+            home: LibraryGridTemplate(mediaType: MediaType.tv),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('TUDO (3)'), findsOneWidget);
+
+      await tester.tap(find.text('FILTROS'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Assistindo'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Não comecei'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('APLICAR'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('FILTROS (2)'), findsOneWidget);
+      expect(find.text('ASSISTINDO + NÃO COMECEI (2)'), findsOneWidget);
+    });
+
+    testWidgets(
+        'WatchedListTemplate (TV) shows Seções jump button and jumps to section',
+        (tester) async {
+      final now = DateTime.now();
+      final repo = _InMemoryRepo([
+        WatchedItemModel(
+          id: 'watched-1-tv',
+          mediaId: 1,
+          title: 'Active Show',
+          posterPath: '',
+          mediaType: MediaType.tv,
+          status: WatchedStatus.wantToWatch,
+          totalEpisodes: 10,
+          watchedEpisodes: const {'1:1': 1},
+          watchedAt: now,
+        ),
+        WatchedItemModel(
+          id: 'watched-2-tv',
+          mediaId: 2,
+          title: 'Stale Show',
+          posterPath: '',
+          mediaType: MediaType.tv,
+          status: WatchedStatus.wantToWatch,
+          totalEpisodes: 10,
+          watchedEpisodes: const {'1:1': 1},
+          watchedAt: now.subtract(const Duration(days: 60)),
+        ),
+        WatchedItemModel(
+          id: 'watched-3-tv',
+          mediaId: 3,
+          title: 'Unstarted Show',
+          posterPath: '',
+          mediaType: MediaType.tv,
+          status: WatchedStatus.wantToWatch,
+          totalEpisodes: 10,
+          addedAt: now,
+        ),
+      ]);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [watchedListRepositoryProvider.overrideWithValue(repo)],
+          child: const MaterialApp(
+            home: WatchedListTemplate(mediaType: MediaType.tv),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Seções'), findsOneWidget);
+      await tester.tap(find.text('Seções'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Ir para seção'), findsOneWidget);
+      expect(find.text('Assistir a seguir'), findsOneWidget);
+      expect(find.text('Sem assistir há algum tempo'), findsOneWidget);
+      expect(find.text('Não iniciados'), findsOneWidget);
+
+      await tester.tap(find.text('Não iniciados'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('NÃO INICIADOS'), findsOneWidget);
     });
   });
 
@@ -738,12 +880,27 @@ void main() {
     final container = ProviderContainer(
       overrides: [
         watchedListRepositoryProvider.overrideWithValue(_InMemoryRepo([queued])),
-        trendingMediaProvider(null)
-            .overrideWith((ref) async => const [media]),
+        trendingMediaProvider(null).overrideWith(
+          (ref) async => const [
+            media,
+            MediaModel(
+              id: 502,
+              title: 'Fresh Movie',
+              overview: 'Novo destaque',
+              posterPath: '',
+              releaseDate: '2025-02-02',
+              mediaType: MediaType.movie,
+              voteAverage: 8.1,
+            ),
+          ],
+        ),
         trendingMediaProvider(MediaType.movie)
             .overrideWith((ref) async => const [media]),
         trendingMediaProvider(MediaType.tv)
             .overrideWith((ref) async => const [media]),
+        searchMediaControllerProvider.overrideWith(
+          () => _StaticSearchController(const [media]),
+        ),
       ],
     );
     addTearDown(container.dispose);
@@ -754,6 +911,15 @@ void main() {
         child: const MaterialApp(home: SearchTemplate()),
       ),
     );
+    await tester.pumpAndSettle();
+
+    // No FEED, o banner já adicionado não aparece; apenas o novo destaque é exibido.
+    expect(find.text('Explore Movie'), findsNothing);
+    expect(find.text('Fresh Movie'), findsOneWidget);
+
+    // Na busca por texto, o item já adicionado continua visível com "✓" para remover.
+    await tester.enterText(find.byType(TextField), 'Explore Movie');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
     await tester.pumpAndSettle();
 
     expect(find.byIcon(Icons.check), findsOneWidget);

@@ -8,6 +8,10 @@ import 'package:safe_watch/features/profile/templates/lists_template.dart';
 import 'package:safe_watch/features/profile/templates/profile_template.dart';
 import 'package:safe_watch/features/profile/templates/settings_template.dart';
 import 'package:safe_watch/features/profile/templates/stats_template.dart';
+import 'package:safe_watch/features/reading/models/manga_model.dart';
+import 'package:safe_watch/features/reading/templates/manga_detail_template.dart';
+import 'package:safe_watch/features/reading/templates/manga_reader_template.dart';
+import 'package:safe_watch/features/reading/templates/reading_template.dart';
 import 'package:safe_watch/features/search/models/media_model.dart';
 import 'package:safe_watch/features/search/templates/media_detail_template.dart';
 import 'package:safe_watch/features/search/templates/search_template.dart';
@@ -22,9 +26,12 @@ abstract final class SwRoutes {
   static const String login = '/login';
   static const String series = '/series';
   static const String movies = '/movies';
+  static const String reading = '/reading';
   static const String search = '/search';
   static const String profile = '/profile';
   static const String mediaDetail = '/media-detail';
+  static const String mangaDetail = '/manga-detail';
+  static const String mangaReader = '/manga-reader';
 
   static const String profileEdit = '/profile/edit';
   static const String profileStats = '/profile/stats';
@@ -54,6 +61,24 @@ GoRouter createAppRouter({String initialLocation = SwRoutes.login}) {
         builder: (context, state) {
           final media = state.extra as MediaModel;
           return MediaDetailTemplate(media: media);
+        },
+      ),
+      GoRoute(
+        path: SwRoutes.mangaDetail,
+        name: 'manga-detail',
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) {
+          final manga = state.extra as MangaModel;
+          return MangaDetailTemplate(manga: manga);
+        },
+      ),
+      GoRoute(
+        path: SwRoutes.mangaReader,
+        name: 'manga-reader',
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) {
+          final args = state.extra as MangaReaderArgs;
+          return MangaReaderTemplate(args: args);
         },
       ),
       GoRoute(
@@ -122,6 +147,15 @@ GoRouter createAppRouter({String initialLocation = SwRoutes.login}) {
                 name: 'movies',
                 builder: (context, state) =>
                     const WatchedListTemplate(mediaType: MediaType.movie),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: SwRoutes.reading,
+                name: 'reading',
+                builder: (context, state) => const ReadingTemplate(),
               ),
             ],
           ),

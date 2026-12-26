@@ -12,6 +12,7 @@ import 'package:safe_watch/features/profile/controllers/user_profile_controller.
 import 'package:safe_watch/features/profile/models/custom_list_model.dart';
 import 'package:safe_watch/features/profile/models/stats_calculator.dart';
 import 'package:safe_watch/features/profile/models/user_profile_model.dart';
+import 'package:safe_watch/features/reading/controllers/reading_library_controller.dart';
 import 'package:safe_watch/features/search/models/media_model.dart';
 import 'package:safe_watch/features/watched_list/controllers/watched_list_controller.dart';
 import 'package:safe_watch/features/watched_list/models/watched_item_model.dart';
@@ -33,8 +34,14 @@ class ProfileTemplate extends ConsumerWidget {
         ref.watch(watchedListControllerProvider).valueOrNull ?? const [];
     final customLists =
         ref.watch(customListsControllerProvider).valueOrNull ?? const [];
+    final readingItems =
+        ref.watch(readingLibraryControllerProvider).valueOrNull ?? const [];
 
-    final stats = StatsCalculator.compute(items: items, profile: profile);
+    final stats = StatsCalculator.compute(
+      items: items,
+      profile: profile,
+      readingItems: readingItems,
+    );
     final series = items.where((i) => i.mediaType == MediaType.tv).toList();
     final movies = items.where((i) => i.mediaType == MediaType.movie).toList();
     final favSeries = series.where((i) => i.isFavorite).toList();
@@ -348,6 +355,11 @@ class _StatsCarousel extends StatelessWidget {
             icon: Icons.movie_creation_outlined,
             title: 'Filmes assistidos',
             child: _BigNumber(value: stats.movieWatchedCount),
+          ),
+          _StatCard(
+            icon: Icons.menu_book_outlined,
+            title: 'Capítulos lidos',
+            child: _BigNumber(value: stats.reading.totalChaptersRead),
           ),
         ],
       ),
