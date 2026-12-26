@@ -20,6 +20,8 @@ class EpisodeModel {
     this.runtime = 0,
     this.voteAverage = 0.0,
     this.voteCount = 0,
+    this.displaySeasonNumber,
+    this.displayEpisodeNumber,
   });
 
   /// Cria [EpisodeModel] a partir do JSON do TMDB.
@@ -89,6 +91,48 @@ class EpisodeModel {
 
   /// Número de votos.
   final int voteCount;
+
+  /// Numeração opcional para exibição quando agrupado em temporadas virtuais
+  /// (mantém [seasonNumber] e [episodeNumber] canônicos para persistência).
+  final int? displaySeasonNumber;
+  final int? displayEpisodeNumber;
+
+  /// Temporada usada na interface (ex: Temporada 2 em séries split-cour).
+  int get effectiveDisplaySeason => displaySeasonNumber ?? seasonNumber;
+
+  /// Episódio usado na interface dentro da temporada exibida.
+  int get effectiveDisplayEpisode => displayEpisodeNumber ?? episodeNumber;
+
+  /// Cria cópia com valores alterados.
+  EpisodeModel copyWith({
+    int? id,
+    int? episodeNumber,
+    int? seasonNumber,
+    String? name,
+    String? overview,
+    String? stillPath,
+    String? airDate,
+    int? runtime,
+    double? voteAverage,
+    int? voteCount,
+    int? displaySeasonNumber,
+    int? displayEpisodeNumber,
+  }) {
+    return EpisodeModel(
+      id: id ?? this.id,
+      episodeNumber: episodeNumber ?? this.episodeNumber,
+      seasonNumber: seasonNumber ?? this.seasonNumber,
+      name: name ?? this.name,
+      overview: overview ?? this.overview,
+      stillPath: stillPath ?? this.stillPath,
+      airDate: airDate ?? this.airDate,
+      runtime: runtime ?? this.runtime,
+      voteAverage: voteAverage ?? this.voteAverage,
+      voteCount: voteCount ?? this.voteCount,
+      displaySeasonNumber: displaySeasonNumber ?? this.displaySeasonNumber,
+      displayEpisodeNumber: displayEpisodeNumber ?? this.displayEpisodeNumber,
+    );
+  }
 
   /// Código formatado do episódio (ex: "S01E05").
   String get episodeCode =>

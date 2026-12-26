@@ -153,6 +153,18 @@ class TmdbClient {
     return response.data!;
   }
 
+  /// Retorna os detalhes de um agrupamento alternativo de episódios (ex: Seasons).
+  Future<Map<String, dynamic>> getTvEpisodeGroup(
+    String groupId, {
+    String language = 'pt-BR',
+  }) async {
+    final response = await _dio.get<Map<String, dynamic>>(
+      '/tv/episode_group/$groupId',
+      queryParameters: {'language': language},
+    );
+    return response.data!;
+  }
+
   /// Retorna detalhes de um filme.
   Future<Map<String, dynamic>> getMovieDetails(
     int movieId, {

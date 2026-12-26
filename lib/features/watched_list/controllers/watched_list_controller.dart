@@ -358,6 +358,57 @@ class WatchedListController extends AsyncNotifier<List<WatchedItemModel>> {
     await _refreshState();
   }
 
+  /// Marca ou desmarca uma lista arbitrária de pares canônicos `(season, episode)`.
+  ///
+  /// Usado por temporadas virtuais (episode groups / split-cour), onde episódios
+  /// da mesma temporada exibida podem ter chaves canônicas diferentes no TMDB.
+  Future<void> toggleEpisodesBatch(
+    String itemId,
+    List<(int season, int episode)> episodes, {
+    MediaModel? mediaIfNew,
+  }) async {
+    var item = findById(itemId);
+    if (item == null && mediaIfNew != null) {
+      item = await addToWatched(mediaIfNew);
+    }
+    if (item == null || episodes.isEmpty) return;
+
+    final updatedEps = Map<String, int>.from(item.watchedEpisodes);
+    final updatedDates = Map<String, String>.from(item.episodeWatchDates);
+    final allWatched = episodes.every(
+      (p) => (updatedEps[WatchedItemModel.episodeKey(p.$1, p.$2)] ?? 0) > 0,
+    );
+    final today = _todayIsoDate();
+
+    if (allWatched) {
+      for (final (season, ep) in episodes) {
+        final key = WatchedItemModel.episodeKey(season, ep);
+        updatedEps.remove(key);
+        updatedDates.remove(key);
+      }
+    } else {
+      for (final (season, ep) in episodes) {
+        final key = WatchedItemModel.episodeKey(season, ep);
+        if ((updatedEps[key] ?? 0) < 1) updatedEps[key] = 1;
+        updatedDates.putIfAbsent(key, () => today);
+      }
+    }
+
+    final completed =
+        item.totalEpisodes > 0 && updatedEps.length >= item.totalEpisodes;
+    final updated = item.copyWith(
+      watchedEpisodes: updatedEps,
+      episodeWatchDates: updatedDates,
+      watchedAt: allWatched ? item.watchedAt : DateTime.now(),
+      status: completed ? WatchedStatus.watched : WatchedStatus.wantToWatch,
+      importedEpisodesWatched: updatedEps.length > item.importedEpisodesWatched
+          ? updatedEps.length
+          : item.importedEpisodesWatched,
+    );
+    await _localRepository.updateWatchedItem(updated);
+    await _refreshState();
+  }
+
   /// Marca todos os episódios de todas as temporadas (exceto especiais) como assistidos.
   Future<void> markAllEpisodesWatched(
     String itemId,

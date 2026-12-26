@@ -81,14 +81,79 @@ class SearchRepository implements SearchRepositoryInterface {
 
   @override
   Future<MediaModel> getTvDetails(int tmdbId) async {
-    // Busca detalhes completos com créditos, trailers, recomendações e providers.
+    // Busca detalhes completos com créditos, trailers, recomendações, providers
+    // e episode_groups (usado para separar séries que vieram em temporada única).
     final response = await _tmdbClient.getTvDetails(
       tmdbId,
       appendToResponse:
-          'external_ids,credits,videos,recommendations,watch/providers',
+          'external_ids,credits,videos,recommendations,watch/providers,episode_groups',
     );
 
-    return MediaModel.fromTmdbDetailsJson(response, type: MediaType.tv);
+    var media = MediaModel.fromTmdbDetailsJson(response, type: MediaType.tv);
+
+    final regular = media.seasons
+        .where((s) => s.seasonNumber > 0 && s.episodeCount > 0)
+        .toList();
+    if (regular.length == 1 && regular.first.episodeCount >= 14) {
+      final originalSpecials =
+          media.seasons.where((s) => s.seasonNumber == 0).toList();
+      final totalEps = regular.first.episodeCount;
+
+      List<SeasonModel>? resolvedSeasons;
+
+      // 1. Tenta agrupamento nativo de temporadas via TMDB episode_groups.
+      final groupsRoot = response['episode_groups'] as Map<String, dynamic>?;
+      final bestGroup = swPickBestEpisodeGroup(
+        groupsRoot?['results'] as List<dynamic>?,
+        totalEps,
+      );
+      if (bestGroup != null && bestGroup['id'] != null) {
+        try {
+          final groupDetails = await _tmdbClient.getTvEpisodeGroup(
+            bestGroup['id'].toString(),
+          );
+          final parsed = swParseTmdbEpisodeGroupSeasons(groupDetails);
+          final parsedRegular =
+              parsed.where((s) => s.seasonNumber > 0).toList();
+          if (parsedRegular.length >= 2) {
+            final hasSpecials = parsed.any((s) => s.seasonNumber == 0);
+            resolvedSeasons = [
+              ...parsedRegular,
+              if (hasSpecials)
+                ...parsed.where((s) => s.seasonNumber == 0)
+              else
+                ...originalSpecials,
+            ];
+          }
+        } catch (_) {}
+      }
+
+      // 2. Fallback: divide a temporada única por hiatos >= 90 dias.
+      if (resolvedSeasons == null) {
+        try {
+          final s1Json = await _tmdbClient.getSeasonDetails(
+            tmdbId,
+            regular.first.seasonNumber,
+          );
+          final s1 = SeasonModel.fromTmdbJson(s1Json);
+          final split = swSplitSeasonByAirDateGaps(s1, minGapDays: 90);
+          if (split.length >= 2) {
+            resolvedSeasons = [...split, ...originalSpecials];
+          }
+        } catch (_) {}
+      }
+
+      if (resolvedSeasons != null) {
+        final regularCount =
+            resolvedSeasons.where((s) => s.seasonNumber > 0).length;
+        media = media.copyWith(
+          seasons: resolvedSeasons,
+          numberOfSeasons: regularCount,
+        );
+      }
+    }
+
+    return media;
   }
 
   @override

@@ -25,7 +25,7 @@
   <img alt="Flutter" src="https://img.shields.io/badge/Flutter-3.x-02569B?logo=flutter&logoColor=white" />
   <img alt="Dart" src="https://img.shields.io/badge/Dart-3.x-0175C2?logo=dart&logoColor=white" />
   <img alt="Riverpod" src="https://img.shields.io/badge/State-Riverpod-00C2E0" />
-  <img alt="Tests" src="https://img.shields.io/badge/Tests-27%20passing-22C55E" />
+  <img alt="Tests" src="https://img.shields.io/badge/Tests-30%20passing-22C55E" />
   <a href="LICENSE">
     <img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-F59E0B" />
   </a>
@@ -61,8 +61,9 @@ flowchart LR
 Principais decisões técnicas:
 - **Persistência privada sem backend pago:** cada conta Google sincroniza automaticamente (`debounce` de 3s) um backup JSON (`safewatch_backup.json`) dentro do próprio `appDataFolder`, com resolução de conflito por timestamp **UTC** e limpeza local ao sair da conta (*logout*).
 - **Motor real de episódios e lançamentos:** cruza temporadas, `airDate`, `last_episode_to_air`, `next_episode_to_air` e `status` do TMDB para avançar corretamente entre temporadas (ex.: `T01E12 → T02E01`), exibir contagem regressiva para lançamentos futuros e evitar marcações inválidas.
+- **Separação automática de temporadas (`episode_groups` + fallback por hiato):** séries listadas pelo TMDB em uma única temporada contínua (ex.: animes *split-cour*) são divididas automaticamente em *Temporada 1, 2, 3…* usando `episode_groups` (`Seasons`) ou hiatos ≥ 90 dias, preservando as chaves canônicas do histórico e do Google Drive.
 - **Cliente HTTP resiliente:** `Dio` com interceptor dinâmico para Bearer Token do TMDB (injetado via `--dart-define-from-file` ou configurado em *runtime* dentro do app) — nenhuma credencial ou dado pessoal é versionado no repositório.
-- **Qualidade contínua:** **27 testes unitários e de widget** executados automaticamente via **GitHub Actions** (`flutter analyze` + `flutter test`).
+- **Qualidade contínua:** **30 testes unitários e de widget** executados automaticamente via **GitHub Actions** (`flutter analyze` + `flutter test`).
 
 ---
 
@@ -80,6 +81,7 @@ Principais decisões técnicas:
 
 ### Episódios e Detalhes
 - Banner contextual ao concluir todos os episódios disponíveis: **`Continua...`** (com data prevista quando disponível) ou **`Tudo assistido`**.
+- **Separação automática de temporadas** para séries que vêm agrupadas em temporada única no TMDB (via `episode_groups` ou hiato ≥ 90 dias), mantendo o progresso salvo 100% compatível.
 - Episódios e temporadas ainda não lançados mostram **contagem regressiva** no lugar do botão de confirmar e são ignorados em *"Marcar tudo como assistido"* / *"Marcar todos acima?"*.
 - Diálogo **"Marcar todos acima?"** preservando contagens de rewatch já registradas (`×2`, `×3`…).
 - Barra fixa inferior inteligente: **`ADICIONAR À LISTA PARA ASSISTIR`** ↔ **`REMOVER DA LISTA`** (quando está apenas na fila *Assistir a seguir*).
@@ -135,7 +137,7 @@ lib/
     watched_list/          # Séries/filmes, progresso e motor de resolução de episódios
   shared/
     widgets/               # Bottom nav, pôsteres, check, countdown e componentes de marca
-test/                      # 27 testes unitários e de widget
+test/                      # 30 testes unitários e de widget
 tool/
   import_tvtime_gdpr.dart  # Utilitário opcional para importar backup GDPR do TV Time
 ```
@@ -190,7 +192,7 @@ flutter analyze
 flutter test
 ```
 
-A suíte conta com **27 testes** unitários e de widget cobrindo persistência, cálculo de estatísticas, marcação em lote, resolução de episódios e lançamentos, filmes futuros ordenados, cores de progresso, filtros de favoritos, recomendações, barra fixa adicionar/remover e navegação.
+A suíte conta com **30 testes** unitários e de widget cobrindo persistência, cálculo de estatísticas, marcação em lote, resolução de episódios e lançamentos, separação automática de temporadas (`episode_groups` e hiato), filmes futuros ordenados, cores de progresso, filtros de favoritos, recomendações, barra fixa adicionar/remover e navegação.
 
 ---
 

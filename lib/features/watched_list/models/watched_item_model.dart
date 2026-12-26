@@ -287,22 +287,37 @@ class NextEpisodeResolution {
   const NextEpisodeResolution({
     this.season,
     this.episode,
+    this.displaySeason,
+    this.displayEpisode,
     this.details,
     this.hasUpcomingEpisode = false,
     this.nextAirDate,
     this.nextAirDaysUntil,
     this.upcomingSeason,
     this.upcomingEpisode,
+    this.upcomingDisplaySeason,
+    this.upcomingDisplayEpisode,
   });
 
   final int? season;
   final int? episode;
+  final int? displaySeason;
+  final int? displayEpisode;
   final EpisodeModel? details;
   final bool hasUpcomingEpisode;
   final String? nextAirDate;
   final int? nextAirDaysUntil;
   final int? upcomingSeason;
   final int? upcomingEpisode;
+  final int? upcomingDisplaySeason;
+  final int? upcomingDisplayEpisode;
+
+  int? get effectiveDisplaySeason => displaySeason ?? season;
+  int? get effectiveDisplayEpisode => displayEpisode ?? episode;
+  int? get effectiveUpcomingDisplaySeason =>
+      upcomingDisplaySeason ?? upcomingSeason;
+  int? get effectiveUpcomingDisplayEpisode =>
+      upcomingDisplayEpisode ?? upcomingEpisode;
 
   bool get hasNextEpisode => season != null && episode != null;
 }
@@ -654,12 +669,22 @@ class WatchedItemModel {
     int? nextAirDaysUntil;
     int? upcomingSeason;
     int? upcomingEpisode;
+    int? upcomingDisplaySeason;
+    int? upcomingDisplayEpisode;
 
-    void recordUpcoming(int s, int e, EpisodeReleaseInfo info) {
+    void recordUpcoming(
+      int s,
+      int e,
+      EpisodeReleaseInfo info, {
+      int? displayS,
+      int? displayE,
+    }) {
       if (!hasUpcoming) {
         hasUpcoming = true;
         upcomingSeason = s;
         upcomingEpisode = e;
+        upcomingDisplaySeason = displayS ?? s;
+        upcomingDisplayEpisode = displayE ?? e;
         nextAirDate = info.airDate;
         nextAirDaysUntil = info.daysUntil;
       } else if (nextAirDate == null && info.airDate != null) {
@@ -711,7 +736,7 @@ class WatchedItemModel {
       if (orderedEpisodes.isNotEmpty) {
         for (final ep in orderedEpisodes) {
           final release = swEvaluateEpisodeRelease(
-            seasonNumber: season.seasonNumber,
+            seasonNumber: ep.seasonNumber,
             episodeNumber: ep.episodeNumber,
             episodeAirDate: ep.airDate,
             seasonAirDate: season.airDate,
@@ -723,7 +748,13 @@ class WatchedItemModel {
             now: now,
           );
           if (release.isUnreleased) {
-            recordUpcoming(season.seasonNumber, ep.episodeNumber, release);
+            recordUpcoming(
+              ep.seasonNumber,
+              ep.episodeNumber,
+              release,
+              displayS: ep.effectiveDisplaySeason,
+              displayE: ep.effectiveDisplayEpisode,
+            );
             continue;
           }
           if (useImportedSkip) {
@@ -732,19 +763,23 @@ class WatchedItemModel {
               continue;
             }
           } else if (item?.isEpisodeWatched(
-                  season.seasonNumber, ep.episodeNumber) ??
+                  ep.seasonNumber, ep.episodeNumber) ??
               false) {
             continue;
           }
           return NextEpisodeResolution(
-            season: season.seasonNumber,
+            season: ep.seasonNumber,
             episode: ep.episodeNumber,
+            displaySeason: ep.effectiveDisplaySeason,
+            displayEpisode: ep.effectiveDisplayEpisode,
             details: ep,
             hasUpcomingEpisode: hasUpcoming,
             nextAirDate: nextAirDate,
             nextAirDaysUntil: nextAirDaysUntil,
             upcomingSeason: upcomingSeason,
             upcomingEpisode: upcomingEpisode,
+            upcomingDisplaySeason: upcomingDisplaySeason,
+            upcomingDisplayEpisode: upcomingDisplayEpisode,
           );
         }
       } else {
@@ -780,6 +815,8 @@ class WatchedItemModel {
             nextAirDaysUntil: nextAirDaysUntil,
             upcomingSeason: upcomingSeason,
             upcomingEpisode: upcomingEpisode,
+            upcomingDisplaySeason: upcomingDisplaySeason,
+            upcomingDisplayEpisode: upcomingDisplayEpisode,
           );
         }
       }
@@ -791,6 +828,8 @@ class WatchedItemModel {
       nextAirDaysUntil: nextAirDaysUntil,
       upcomingSeason: upcomingSeason,
       upcomingEpisode: upcomingEpisode,
+      upcomingDisplaySeason: upcomingDisplaySeason,
+      upcomingDisplayEpisode: upcomingDisplayEpisode,
     );
   }
 

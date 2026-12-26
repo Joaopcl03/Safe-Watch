@@ -426,6 +426,7 @@ class _EpisodesTabState extends ConsumerState<_EpisodesTab> {
     setState(() => _expandedSeasons.add(sNum));
 
     if (_loadedSeasons.containsKey(sNum) ||
+        season.episodes.isNotEmpty ||
         !ApiConfig.hasTmdbApiKey ||
         !widget.media.id.isFinite ||
         widget.media.id >= 10000000) {
@@ -510,7 +511,7 @@ class _EpisodesTabState extends ConsumerState<_EpisodesTab> {
       final releasedEps = eps
           .where(
             (ep) => !swEvaluateEpisodeRelease(
-              seasonNumber: s.seasonNumber,
+              seasonNumber: ep.seasonNumber,
               episodeNumber: ep.episodeNumber,
               episodeAirDate: ep.airDate,
               seasonAirDate: s.airDate,
@@ -533,6 +534,8 @@ class _EpisodesTabState extends ConsumerState<_EpisodesTab> {
       if (resolution.hasNextEpisode) {
         final nextS = resolution.season!;
         final nextE = resolution.episode!;
+        final dispS = resolution.effectiveDisplaySeason!;
+        final dispE = resolution.effectiveDisplayEpisode!;
         final epName = resolution.details?.name.trim() ?? '';
         final subtitle = hasStarted
             ? (epName.isNotEmpty
@@ -587,7 +590,7 @@ class _EpisodesTabState extends ConsumerState<_EpisodesTab> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'T${nextS.toString().padLeft(2, '0')} | E${nextE.toString().padLeft(2, '0')}',
+                              'T${dispS.toString().padLeft(2, '0')} | E${dispE.toString().padLeft(2, '0')}',
                               style: const TextStyle(
                                 color: SwNeutralColors.white,
                                 fontSize: 17,
@@ -627,8 +630,8 @@ class _EpisodesTabState extends ConsumerState<_EpisodesTab> {
 
       // Série que ainda não começou a lançar nenhum episódio.
       if (!hasStarted && resolution.hasUpcomingEpisode) {
-        final upS = resolution.upcomingSeason;
-        final upE = resolution.upcomingEpisode;
+        final upS = resolution.effectiveUpcomingDisplaySeason;
+        final upE = resolution.effectiveUpcomingDisplayEpisode;
         final codeLabel = (upS != null && upE != null)
             ? 'T${upS.toString().padLeft(2, '0')} | E${upE.toString().padLeft(2, '0')}'
             : 'Ainda não estreou';
@@ -885,9 +888,14 @@ class _EpisodesTabState extends ConsumerState<_EpisodesTab> {
                       ),
                     );
                     if (confirm == true) {
-                      await notifier.markAllEpisodesWatched(
+                      final pairs = <(int, int)>[
+                        for (final s in releasedSeasonsForMarkAll)
+                          for (final ep in s.episodes)
+                            (ep.seasonNumber, ep.episodeNumber),
+                      ];
+                      await notifier.markEpisodesWatchedBatch(
                         targetId,
-                        releasedSeasonsForMarkAll,
+                        pairs,
                         mediaIfNew: widget.media,
                       );
                     }
@@ -935,7 +943,7 @@ class _EpisodesTabState extends ConsumerState<_EpisodesTab> {
           )
         else
           for (final season in sortedSeasons) ...[
-            _buildSeasonBlock(season, item, targetId),
+            _buildSeasonBlock(season, mergedSeasons, item, targetId),
           ],
       ],
     );
@@ -943,6 +951,7 @@ class _EpisodesTabState extends ConsumerState<_EpisodesTab> {
 
   Widget _buildSeasonBlock(
     SeasonModel season,
+    List<SeasonModel> orderedDisplaySeasons,
     WatchedItemModel? item,
     String targetId,
   ) {
@@ -950,17 +959,22 @@ class _EpisodesTabState extends ConsumerState<_EpisodesTab> {
     final sNum = season.seasonNumber;
     final expanded = _expandedSeasons.contains(sNum);
     final loading = _loadingSeasons.contains(sNum);
-    final total = season.episodeCount;
-    final watchedInSeason = item?.watchedCountInSeason(sNum) ?? 0;
+    final seasonEpisodes = _effectiveEpisodesForSeason(season);
+    final total = seasonEpisodes.isNotEmpty ? seasonEpisodes.length : season.episodeCount;
+    final watchedInSeason = seasonEpisodes
+        .where(
+          (ep) => item?.isEpisodeWatched(ep.seasonNumber, ep.episodeNumber) ?? false,
+        )
+        .length;
     final seasonFraction = total > 0 ? (watchedInSeason / total).clamp(0.0, 1.0) : 0.0;
     final complete = total > 0 && watchedInSeason >= total;
     final seasonLabel = sNum == 0 ? 'Especiais' : 'Temporada $sNum';
-    final seasonEpisodes = _effectiveEpisodesForSeason(season);
     final hasDetailed = _loadedSeasons.containsKey(sNum) || season.episodes.isNotEmpty;
-    final releaseMap = <int, EpisodeReleaseInfo>{
+    final releaseMap = <String, EpisodeReleaseInfo>{
       for (final ep in seasonEpisodes)
-        ep.episodeNumber: swEvaluateEpisodeRelease(
-          seasonNumber: sNum,
+        WatchedItemModel.episodeKey(ep.seasonNumber, ep.episodeNumber):
+            swEvaluateEpisodeRelease(
+          seasonNumber: ep.seasonNumber,
           episodeNumber: ep.episodeNumber,
           episodeAirDate: ep.airDate,
           seasonAirDate: season.airDate,
@@ -972,12 +986,19 @@ class _EpisodesTabState extends ConsumerState<_EpisodesTab> {
         ),
     };
     final releasedEps = seasonEpisodes
-        .where((ep) => !(releaseMap[ep.episodeNumber]?.isUnreleased ?? false))
+        .where((ep) => !(releaseMap[
+                WatchedItemModel.episodeKey(ep.seasonNumber, ep.episodeNumber)]
+            ?.isUnreleased ??
+            false))
         .toList();
     final seasonNotStarted =
         watchedInSeason == 0 && releasedEps.isEmpty && seasonEpisodes.isNotEmpty;
-    final firstSeasonRelease =
-        seasonNotStarted ? releaseMap[seasonEpisodes.first.episodeNumber] : null;
+    final firstSeasonRelease = seasonNotStarted
+        ? releaseMap[WatchedItemModel.episodeKey(
+            seasonEpisodes.first.seasonNumber,
+            seasonEpisodes.first.episodeNumber,
+          )]
+        : null;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: SwSpacing.md, vertical: 5),
@@ -1039,13 +1060,13 @@ class _EpisodesTabState extends ConsumerState<_EpisodesTab> {
                             size: 36,
                             watchCount: complete ? 1 : 0,
                             onTap: () {
-                              final eps = releasedEps
-                                  .map((e) => e.episodeNumber)
-                                  .toList();
-                              notifier.toggleSeasonWatched(
+                              final pairs = [
+                                for (final e in releasedEps)
+                                  (e.seasonNumber, e.episodeNumber),
+                              ];
+                              notifier.toggleEpisodesBatch(
                                 targetId,
-                                sNum,
-                                eps,
+                                pairs,
                                 mediaIfNew: widget.media,
                               );
                             },
@@ -1074,7 +1095,10 @@ class _EpisodesTabState extends ConsumerState<_EpisodesTab> {
             for (final ep in seasonEpisodes)
               _EpisodeRow(
                 episode: ep,
-                releaseInfo: releaseMap[ep.episodeNumber] ??
+                releaseInfo: releaseMap[WatchedItemModel.episodeKey(
+                      ep.seasonNumber,
+                      ep.episodeNumber,
+                    )] ??
                     const EpisodeReleaseInfo(isUnreleased: false),
                 watchCount:
                     item?.episodeWatchCount(ep.seasonNumber, ep.episodeNumber) ??
@@ -1084,26 +1108,43 @@ class _EpisodesTabState extends ConsumerState<_EpisodesTab> {
                       item?.episodeWatchCount(ep.seasonNumber, ep.episodeNumber) ??
                           0;
                   if (count == 0) {
-                    // Encontra episódios anteriores já lançados e ainda NÃO assistidos.
+                    // Encontra episódios anteriores já lançados e ainda NÃO assistidos
+                    // seguindo a ordem exibida das temporadas (suporta episode groups).
                     final unwatchedAbove = <(int, int)>[];
-                    if (ep.seasonNumber == 0) {
-                      for (var e = 1; e < ep.episodeNumber; e++) {
-                        if ((item?.episodeWatchCount(0, e) ?? 0) == 0) {
-                          unwatchedAbove.add((0, e));
+                    if (sNum == 0) {
+                      for (final prev in seasonEpisodes) {
+                        if (prev.id == ep.id) break;
+                        if (prev.episodeNumber >= ep.episodeNumber &&
+                            prev.seasonNumber == ep.seasonNumber) {
+                          break;
+                        }
+                        if ((item?.episodeWatchCount(
+                                  prev.seasonNumber,
+                                  prev.episodeNumber,
+                                ) ??
+                                0) ==
+                            0) {
+                          unwatchedAbove.add(
+                            (prev.seasonNumber, prev.episodeNumber),
+                          );
                         }
                       }
                     } else {
-                      final ordered = [...widget.media.seasons]
-                        ..sort((a, b) => a.seasonNumber.compareTo(b.seasonNumber));
-                      for (final s in ordered) {
-                        if (s.seasonNumber <= 0) continue;
-                        if (s.seasonNumber >= ep.seasonNumber) break;
+                      var reached = false;
+                      for (final s in orderedDisplaySeasons) {
+                        if (s.seasonNumber <= 0 || reached) continue;
                         final prevSeasonDetailed =
                             _loadedSeasons.containsKey(s.seasonNumber) ||
                                 s.episodes.isNotEmpty;
                         for (final prevEp in _effectiveEpisodesForSeason(s)) {
+                          if (s.seasonNumber == sNum &&
+                              prevEp.seasonNumber == ep.seasonNumber &&
+                              prevEp.episodeNumber == ep.episodeNumber) {
+                            reached = true;
+                            break;
+                          }
                           final prevRel = swEvaluateEpisodeRelease(
-                            seasonNumber: s.seasonNumber,
+                            seasonNumber: prevEp.seasonNumber,
                             episodeNumber: prevEp.episodeNumber,
                             episodeAirDate: prevEp.airDate,
                             seasonAirDate: s.airDate,
@@ -1115,30 +1156,15 @@ class _EpisodesTabState extends ConsumerState<_EpisodesTab> {
                           );
                           if (prevRel.isUnreleased) continue;
                           if ((item?.episodeWatchCount(
-                                    s.seasonNumber,
+                                    prevEp.seasonNumber,
                                     prevEp.episodeNumber,
                                   ) ??
                                   0) ==
                               0) {
                             unwatchedAbove.add(
-                              (s.seasonNumber, prevEp.episodeNumber),
+                              (prevEp.seasonNumber, prevEp.episodeNumber),
                             );
                           }
-                        }
-                      }
-                      for (final prev in seasonEpisodes) {
-                        if (prev.episodeNumber >= ep.episodeNumber) break;
-                        if (releaseMap[prev.episodeNumber]?.isUnreleased ??
-                            false) {
-                          continue;
-                        }
-                        if ((item?.episodeWatchCount(
-                                  ep.seasonNumber,
-                                  prev.episodeNumber,
-                                ) ??
-                                0) ==
-                            0) {
-                          unwatchedAbove.add((ep.seasonNumber, prev.episodeNumber));
                         }
                       }
                     }
@@ -1274,8 +1300,8 @@ class _EpisodeRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'T${episode.seasonNumber.toString().padLeft(2, '0')} | '
-                  'E${episode.episodeNumber.toString().padLeft(2, '0')}',
+                  'T${episode.effectiveDisplaySeason.toString().padLeft(2, '0')} | '
+                  'E${episode.effectiveDisplayEpisode.toString().padLeft(2, '0')}',
                   style: TextStyle(
                     color: (watched || showCountdown)
                         ? SwNeutralColors.gray400

@@ -1013,4 +1013,171 @@ void main() {
       expect(find.textContaining('ESTREIA EM'), findsOneWidget);
     });
   });
+
+  group('TMDB episode groups and split-cour season splitting', () {
+    test('swPickBestEpisodeGroup prefers neutral Seasons (type=6)', () {
+      const groups = [
+        {
+          'id': 'italian',
+          'type': 4,
+          'name': 'Italian Parts',
+          'group_count': 3,
+          'episode_count': 59,
+        },
+        {
+          'id': 'arcs',
+          'type': 5,
+          'name': 'Story Arcs',
+          'group_count': 7,
+          'episode_count': 59,
+        },
+        {
+          'id': 'abs',
+          'type': 2,
+          'name': 'Absolute',
+          'group_count': 2,
+          'episode_count': 59,
+        },
+        {
+          'id': 'seasons',
+          'type': 6,
+          'name': 'Seasons',
+          'group_count': 4,
+          'episode_count': 64,
+        },
+      ];
+
+      final picked = swPickBestEpisodeGroup(groups, 59);
+      expect(picked?['id'], 'seasons');
+    });
+
+    test('swParseTmdbEpisodeGroupSeasons maps display numbers and keeps canonical keys', () {
+      const groupJson = {
+        'id': 'grp1',
+        'name': 'Seasons',
+        'groups': [
+          {
+            'id': 'sub-s2',
+            'order': 2,
+            'name': 'Season 2',
+            'episodes': [
+              {
+                'id': 13,
+                'order': 0,
+                'season_number': 1,
+                'episode_number': 13,
+                'name': 'S2 Ep1',
+                'air_date': '2025-01-05',
+              },
+            ],
+          },
+          {
+            'id': 'sub-sp',
+            'order': 3,
+            'name': 'Special',
+            'episodes': [
+              {
+                'id': 900,
+                'order': 0,
+                'season_number': 0,
+                'episode_number': 1,
+                'name': 'Recap',
+                'air_date': '2024-02-25',
+              },
+            ],
+          },
+          {
+            'id': 'sub-s1',
+            'order': 1,
+            'name': 'Season 1',
+            'episodes': [
+              {
+                'id': 1,
+                'order': 0,
+                'season_number': 1,
+                'episode_number': 1,
+                'name': 'Ep1',
+                'air_date': '2024-01-07',
+              },
+              {
+                'id': 2,
+                'order': 1,
+                'season_number': 1,
+                'episode_number': 2,
+                'name': 'Ep2',
+                'air_date': '2024-01-14',
+              },
+            ],
+          },
+        ],
+      };
+
+      final parsed = swParseTmdbEpisodeGroupSeasons(groupJson);
+      expect(parsed.length, 3);
+      expect(parsed[0].seasonNumber, 1);
+      expect(parsed[0].episodes.length, 2);
+      expect(parsed[1].seasonNumber, 2);
+      expect(parsed[1].episodes.first.seasonNumber, 1); // canonical preserved
+      expect(parsed[1].episodes.first.episodeNumber, 13); // canonical preserved
+      expect(parsed[1].episodes.first.effectiveDisplaySeason, 2); // display S2
+      expect(parsed[1].episodes.first.effectiveDisplayEpisode, 1); // display E1
+      expect(parsed[2].seasonNumber, 0); // specials moved to season 0
+      expect(parsed[2].episodes.first.name, 'Recap');
+
+      const item = WatchedItemModel(
+        id: 'watched-127532-tv',
+        mediaId: 127532,
+        title: 'Solo Test',
+        posterPath: '',
+        mediaType: MediaType.tv,
+        status: WatchedStatus.wantToWatch,
+        watchedEpisodes: {'1:1': 1, '1:2': 1},
+      );
+      final next = WatchedItemModel.resolveNextEpisodeForMedia(
+        item,
+        parsed,
+        now: DateTime(2026, 12, 25),
+      );
+      expect(next.hasNextEpisode, isTrue);
+      expect(next.season, 1); // canonical
+      expect(next.episode, 13); // canonical
+      expect(next.effectiveDisplaySeason, 2); // displayed as T02
+      expect(next.effectiveDisplayEpisode, 1); // displayed as E01
+    });
+
+    test('swSplitSeasonByAirDateGaps splits hiatus >= 90 days and leaves continuous season alone', () {
+      const hiatusSeason = SeasonModel(
+        id: 10,
+        seasonNumber: 1,
+        episodeCount: 4,
+        name: 'Season 1',
+        episodes: [
+          EpisodeModel(id: 1, episodeNumber: 1, seasonNumber: 1, name: 'E1', airDate: '2024-01-01'),
+          EpisodeModel(id: 2, episodeNumber: 2, seasonNumber: 1, name: 'E2', airDate: '2024-01-08'),
+          EpisodeModel(id: 3, episodeNumber: 3, seasonNumber: 1, name: 'E3', airDate: '2024-07-01'),
+          EpisodeModel(id: 4, episodeNumber: 4, seasonNumber: 1, name: 'E4', airDate: '2024-07-08'),
+        ],
+      );
+      final split = swSplitSeasonByAirDateGaps(hiatusSeason, minGapDays: 90);
+      expect(split.length, 2);
+      expect(split[0].episodes.length, 2);
+      expect(split[1].episodes.length, 2);
+      expect(split[1].episodes.first.episodeNumber, 3); // canonical
+      expect(split[1].episodes.first.effectiveDisplaySeason, 2);
+      expect(split[1].episodes.first.effectiveDisplayEpisode, 1);
+
+      const continuousSeason = SeasonModel(
+        id: 20,
+        seasonNumber: 1,
+        episodeCount: 3,
+        name: 'Season 1',
+        episodes: [
+          EpisodeModel(id: 1, episodeNumber: 1, seasonNumber: 1, name: 'E1', airDate: '2024-01-01'),
+          EpisodeModel(id: 2, episodeNumber: 2, seasonNumber: 1, name: 'E2', airDate: '2024-01-08'),
+          EpisodeModel(id: 3, episodeNumber: 3, seasonNumber: 1, name: 'E3', airDate: '2024-01-15'),
+        ],
+      );
+      expect(swSplitSeasonByAirDateGaps(continuousSeason, minGapDays: 90).length, 1);
+    });
+  });
 }
