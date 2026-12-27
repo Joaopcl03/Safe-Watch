@@ -141,10 +141,21 @@ class _SettingsTemplateState extends ConsumerState<SettingsTemplate> {
       final file = File('${tempDir.path}/safewatch_backup_$stamp.json');
       await file.writeAsString(json, encoding: utf8, flush: true);
 
+      if (!mounted) return;
+      final box = context.findRenderObject() as RenderBox?;
+      final Rect shareOrigin = (box != null && box.hasSize)
+          ? box.localToGlobal(Offset.zero) & box.size
+          : Rect.fromCenter(
+              center: MediaQuery.sizeOf(context).center(Offset.zero),
+              width: 1,
+              height: 1,
+            );
+
       await SharePlus.instance.share(
         ShareParams(
           files: [XFile(file.path, mimeType: 'application/json')],
           subject: 'Backup Safe Watch',
+          sharePositionOrigin: shareOrigin,
         ),
       );
     } catch (e) {

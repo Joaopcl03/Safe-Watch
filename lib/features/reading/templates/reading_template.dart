@@ -1259,6 +1259,7 @@ class _PrivateReadingTemplateState
   bool _biometricAvailable = false;
   bool _biometricEnabled = false;
   bool _enableBioOnSetup = false;
+  bool _hideForAppSwitcher = false;
   String? _pinError;
   int _failedAttempts = 0;
   DateTime? _cooldownUntil;
@@ -1283,12 +1284,25 @@ class _PrivateReadingTemplateState
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused ||
+    if (state == AppLifecycleState.inactive) {
+      // Oculta capas/títulos da Área Privada na miniatura do app switcher iOS
+      // sem interromper o prompt do Face ID.
+      if (!_hideForAppSwitcher && mounted) {
+        setState(() => _hideForAppSwitcher = true);
+      }
+    } else if (state == AppLifecycleState.resumed) {
+      if (_hideForAppSwitcher && mounted) {
+        setState(() => _hideForAppSwitcher = false);
+      }
+    } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
       // Bloqueia automaticamente ao minimizar ou alternar de aplicativo.
       ref.read(privateAreaUnlockedProvider.notifier).state = false;
       _pinCtrl.clear();
       _confirmPinCtrl.clear();
+      if (_hideForAppSwitcher && mounted) {
+        setState(() => _hideForAppSwitcher = false);
+      }
     }
   }
 
@@ -1686,7 +1700,18 @@ class _PrivateReadingTemplateState
                     ),
                   ),
                 )
-              : Column(
+              : _hideForAppSwitcher
+                  ? const ColoredBox(
+                      color: SwSurfaceColors.background,
+                      child: Center(
+                        child: Icon(
+                          Icons.lock_outline_rounded,
+                          size: 48,
+                          color: SwNeutralColors.gray400,
+                        ),
+                      ),
+                    )
+                  : Column(
               children: [
                 Padding(
                   padding: const EdgeInsets.fromLTRB(12, 6, 12, 2),

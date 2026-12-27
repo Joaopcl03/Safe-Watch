@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -31,6 +33,20 @@ class SecureStorageService {
   }
 
   static final SecureStorageService instance = SecureStorageService();
+
+  static const String iosInstallFlagKey = 'sw_ios_install_flag_v1';
+
+  static const List<String> allManagedKeys = <String>[
+    'safewatch_tmdb_api_key',
+    'trakt_access_token',
+    'trakt_refresh_token',
+    'trakt_expires_at',
+    'trakt_oauth_state',
+    'trakt_pkce_verifier',
+    'sw_private_pin_hash_v1',
+    'sw_private_pin_salt_v1',
+    'sw_private_biometric_v1',
+  ];
 
   final FlutterSecureStorage? _storage;
   final bool _inMemoryOnly;
@@ -92,5 +108,27 @@ class SecureStorageService {
       return trimmed.isNotEmpty ? trimmed : null;
     }
     return read(secureKey);
+  }
+
+  /// No iOS, o Keychain sobrevive à desinstalação do app enquanto o
+  /// `UserDefaults` (`SharedPreferences`) é apagado. Em uma instalação nova,
+  /// limpa segredos residuais de instalações anteriores (mantendo upgrades intactos).
+  Future<bool> clearStaleKeychainOnFreshIosInstall(
+    SharedPreferences prefs, {
+    bool? isIosOverride,
+  }) async {
+    final isIos = isIosOverride ??
+        (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS);
+    if (!isIos) return false;
+    if (prefs.getBool(iosInstallFlagKey) == true) return false;
+
+    final isFreshInstall = prefs.getKeys().isEmpty;
+    if (isFreshInstall) {
+      for (final key in allManagedKeys) {
+        await delete(key);
+      }
+    }
+    await prefs.setBool(iosInstallFlagKey, true);
+    return isFreshInstall;
   }
 }

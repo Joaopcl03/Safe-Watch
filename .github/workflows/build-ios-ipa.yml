@@ -60,8 +60,13 @@ jobs:
           /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleTypeRole string Editor" "$PLIST"
           /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes array" "$PLIST"
           /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string $REVERSED_CLIENT_ID" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:1 dict" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:1:CFBundleTypeRole string Editor" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:1:CFBundleURLName string com.safewatch.safeWatch" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:1:CFBundleURLSchemes array" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:1:CFBundleURLSchemes:0 string safewatch" "$PLIST"
 
-          echo "GIDClientID e URL scheme configurados com sucesso."
+          echo "GIDClientID e URL schemes (Google + safewatch) configurados com sucesso."
 
       - name: Install dependencies
         run: flutter pub get
@@ -81,8 +86,13 @@ jobs:
           mkdir -p build/ipa/Payload
           cp -R build/ios/iphoneos/Runner.app build/ipa/Payload/Runner.app
 
-          if find build/ipa/Payload/Runner.app -iname '*tvtime_seed*' | grep -q .; then
-            echo "::error::Arquivo pessoal tvtime_seed encontrado no bundle iOS!"
+          if find build/ipa/Payload/Runner.app \( -iname '*tvtime_seed*' -o -iname '*.env.local.json*' -o -iname '*key.properties*' -o -iname '*.jks' \) | grep -q .; then
+            echo "::error::Arquivo sensivel encontrado no bundle iOS!"
+            exit 1
+          fi
+
+          if ! /usr/libexec/PlistBuddy -c "Print :NSFaceIDUsageDescription" build/ipa/Payload/Runner.app/Info.plist >/dev/null 2>&1; then
+            echo "::error::NSFaceIDUsageDescription ausente no Info.plist do bundle iOS!"
             exit 1
           fi
 

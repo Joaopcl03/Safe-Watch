@@ -17,6 +17,8 @@ Future<void> main() async {
   String initialLocation = SwRoutes.login;
   try {
     final prefs = await SharedPreferences.getInstance();
+    await SecureStorageService.instance
+        .clearStaleKeychainOnFreshIosInstall(prefs);
     final savedKey = await SecureStorageService.instance
         .migrateFromSharedPreferences(prefs, kPrefsTmdbApiKey, kPrefsTmdbApiKey);
     if (savedKey != null && savedKey.trim().isNotEmpty) {

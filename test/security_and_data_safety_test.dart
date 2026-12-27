@@ -505,6 +505,62 @@ void main() {
       expect(prefs.getString('safewatch_tmdb_api_key'), isNull);
     });
 
+    test('clearStaleKeychainOnFreshIosInstall clears secrets only on fresh iOS install', () async {
+      // 1) Instalação nova no iOS (SharedPreferences vazio) limpa Keychain residual.
+      SharedPreferences.setMockInitialValues({});
+      final freshPrefs = await SharedPreferences.getInstance();
+      final secureFresh = SecureStorageService.inMemory({
+        'safewatch_tmdb_api_key': 'stale-key',
+        'trakt_access_token': 'stale-token',
+        'sw_private_pin_hash_v1': 'stale-pin',
+      });
+      final cleared = await secureFresh.clearStaleKeychainOnFreshIosInstall(
+        freshPrefs,
+        isIosOverride: true,
+      );
+      expect(cleared, isTrue);
+      expect(await secureFresh.read('safewatch_tmdb_api_key'), isNull);
+      expect(await secureFresh.read('trakt_access_token'), isNull);
+      expect(await secureFresh.read('sw_private_pin_hash_v1'), isNull);
+      expect(freshPrefs.getBool(SecureStorageService.iosInstallFlagKey), isTrue);
+
+      // Execução seguinte preserva novos segredos gravados.
+      await secureFresh.write('safewatch_tmdb_api_key', 'new-key');
+      final clearedAgain = await secureFresh.clearStaleKeychainOnFreshIosInstall(
+        freshPrefs,
+        isIosOverride: true,
+      );
+      expect(clearedAgain, isFalse);
+      expect(await secureFresh.read('safewatch_tmdb_api_key'), 'new-key');
+
+      // 2) Upgrade no iOS (SharedPreferences já tem dados) preserva Keychain.
+      SharedPreferences.setMockInitialValues({'sw_auth_mode_v1': 'google'});
+      final upgradePrefs = await SharedPreferences.getInstance();
+      final secureUpgrade = SecureStorageService.inMemory({
+        'safewatch_tmdb_api_key': 'existing-key',
+      });
+      final clearedUpgrade = await secureUpgrade.clearStaleKeychainOnFreshIosInstall(
+        upgradePrefs,
+        isIosOverride: true,
+      );
+      expect(clearedUpgrade, isFalse);
+      expect(await secureUpgrade.read('safewatch_tmdb_api_key'), 'existing-key');
+      expect(upgradePrefs.getBool(SecureStorageService.iosInstallFlagKey), isTrue);
+
+      // 3) Fora do iOS nunca limpa Keychain.
+      SharedPreferences.setMockInitialValues({});
+      final androidPrefs = await SharedPreferences.getInstance();
+      final secureAndroid = SecureStorageService.inMemory({
+        'safewatch_tmdb_api_key': 'android-key',
+      });
+      final clearedAndroid = await secureAndroid.clearStaleKeychainOnFreshIosInstall(
+        androidPrefs,
+        isIosOverride: false,
+      );
+      expect(clearedAndroid, isFalse);
+      expect(await secureAndroid.read('safewatch_tmdb_api_key'), 'android-key');
+    });
+
     test('handleAuthCallback rejects mismatched/missing state and accepts matching state with PKCE verifier', () async {
       SharedPreferences.setMockInitialValues({});
       final secure = SecureStorageService.inMemory({
