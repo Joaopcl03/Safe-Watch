@@ -1,25 +1,16 @@
+import 'package:safe_watch/core/utils/url_security.dart';
+
 // ============================================================================
 // Safe Watch — Configuração de Fonte Personalizada (WordPress / Madara)
 // ============================================================================
 // Mantém URLs de terceiros apenas nas preferências locais e no backup privado
-// do próprio usuário (nunca no código-fonte).
+// do próprio usuário (nunca no código-fonte). Aceita apenas HTTPS público.
 // ============================================================================
 
-/// Normaliza uma URL informada pelo usuário (garante esquema `https://` e
-/// remove barra final).
-String normalizeCustomSourceUrl(String raw) {
-  var value = raw.trim();
-  if (value.isEmpty) return '';
-  if (!value.startsWith('http://') && !value.startsWith('https://')) {
-    value = 'https://$value';
-  }
-  while (value.endsWith('/')) {
-    value = value.substring(0, value.length - 1);
-  }
-  final uri = Uri.tryParse(value);
-  if (uri == null || uri.host.isEmpty) return '';
-  return '${uri.scheme}://${uri.authority}';
-}
+/// Normaliza uma URL informada pelo usuário (exige `https://` e bloqueia
+/// `http://`, `localhost` e faixas de IP privadas/internas).
+String normalizeCustomSourceUrl(String raw) =>
+    normalizeSafeHttpsUrl(raw, stripPath: true);
 
 /// Configuração de uma fonte genérica compatível com o padrão WordPress/Madara.
 class CustomMangaSourceConfig {

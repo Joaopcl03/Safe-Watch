@@ -69,14 +69,21 @@ class TraktClient {
   /// Troca o código de autorização por access token.
   ///
   /// [code]: código recebido após o usuário autorizar no browser.
+  /// [codeVerifier]: verificador PKCE gerado em `startAuthFlow()`.
   /// Retorna mapa com access_token, refresh_token, expires_in, etc.
-  Future<Map<String, dynamic>> exchangeCodeForToken(String code) async {
+  Future<Map<String, dynamic>> exchangeCodeForToken(
+    String code, {
+    String? codeVerifier,
+  }) async {
     final response = await _dio.post<Map<String, dynamic>>(
       '/oauth/token',
       data: {
         'code': code,
         'client_id': ApiConfig.traktClientId,
-        'client_secret': ApiConfig.traktClientSecret,
+        if (ApiConfig.traktClientSecret.isNotEmpty)
+          'client_secret': ApiConfig.traktClientSecret,
+        if (codeVerifier != null && codeVerifier.isNotEmpty)
+          'code_verifier': codeVerifier,
         'redirect_uri': ApiConfig.traktRedirectUri,
         'grant_type': 'authorization_code',
       },
@@ -94,7 +101,8 @@ class TraktClient {
       data: {
         'refresh_token': refreshToken,
         'client_id': ApiConfig.traktClientId,
-        'client_secret': ApiConfig.traktClientSecret,
+        if (ApiConfig.traktClientSecret.isNotEmpty)
+          'client_secret': ApiConfig.traktClientSecret,
         'redirect_uri': ApiConfig.traktRedirectUri,
         'grant_type': 'refresh_token',
       },
@@ -109,7 +117,8 @@ class TraktClient {
       data: {
         'token': token,
         'client_id': ApiConfig.traktClientId,
-        'client_secret': ApiConfig.traktClientSecret,
+        if (ApiConfig.traktClientSecret.isNotEmpty)
+          'client_secret': ApiConfig.traktClientSecret,
       },
     );
   }

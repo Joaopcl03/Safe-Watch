@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:safe_watch/core/utils/url_security.dart';
 import 'package:safe_watch/features/reading/models/custom_manga_source_config.dart';
 import 'package:safe_watch/features/reading/models/manga_chapter_model.dart';
 import 'package:safe_watch/features/reading/models/manga_model.dart';
@@ -195,10 +196,11 @@ class MadaraMangaSource implements MangaSourceInterface {
             status == 307 ||
             status == 308) {
           final loc = resp.headers.value('location')?.trim() ?? '';
-          final match = RegExp(r'^https?://[^/\s]+', caseSensitive: false)
+          final match = RegExp(r'^https://[^/\s]+', caseSensitive: false)
               .firstMatch(loc);
           if (match == null) break;
           final nextOrigin = match.group(0)!;
+          if (!isSafePublicHttpsUrl(nextOrigin)) break;
           if (nextOrigin.toLowerCase() == currentOrigin.toLowerCase()) break;
           probeUrl =
               rewriteImageOrigin([probeUrl], currentOrigin, nextOrigin).first;
@@ -323,9 +325,10 @@ class MadaraMangaSource implements MangaSourceInterface {
     } else if (url.startsWith('/')) {
       url = '$baseUrl$url';
     }
-    if (!url.startsWith('http://') && !url.startsWith('https://')) return '';
+    if (!url.startsWith('https://')) return '';
     // Codifica espaços e caracteres UTF-8 acentuados sem quebrar `%` existentes.
-    return Uri.encodeFull(url);
+    final encoded = Uri.encodeFull(url);
+    return isSafePublicHttpsUrl(encoded) ? encoded : '';
   }
 
   static String _cleanAltTitle(String raw) {

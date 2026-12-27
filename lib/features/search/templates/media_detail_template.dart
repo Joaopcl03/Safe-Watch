@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:safe_watch/core/api/api_config.dart';
 import 'package:safe_watch/core/theme/theme.dart';
+import 'package:safe_watch/core/utils/url_security.dart';
 import 'package:safe_watch/features/search/controllers/search_controller.dart';
 import 'package:safe_watch/features/search/models/episode_model.dart';
 import 'package:safe_watch/features/search/models/media_model.dart';
@@ -1527,10 +1528,14 @@ class _AboutTab extends ConsumerWidget {
           const SizedBox(height: SwSpacing.md),
           InkWell(
             borderRadius: BorderRadius.circular(8),
-            onTap: () => launchUrl(
-              Uri.parse(media.trailers.first.youtubeUrl),
-              mode: LaunchMode.externalApplication,
-            ),
+            onTap: () {
+              final url = media.trailers.first.youtubeUrl;
+              if (!isSafePublicHttpsUrl(url)) return;
+              launchUrl(
+                Uri.parse(url),
+                mode: LaunchMode.externalApplication,
+              );
+            },
             child: Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(

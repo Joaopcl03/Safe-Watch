@@ -756,48 +756,116 @@ void _showProfileMenuSheet(
             },
           ),
           const Divider(height: 1),
-          ListTile(
-            leading: const Icon(Icons.logout, color: SwSupportColors.error),
-            title: const Text(
-              'Sair da conta',
-              style: TextStyle(color: SwSupportColors.error),
-            ),
-            onTap: () async {
-              Navigator.pop(sheetContext);
-              final ok = await showDialog<bool>(
-                context: context,
-                builder: (ctx) => AlertDialog(
-                  title: const Text('Sair da conta?'),
-                  content: const Text(
-                    'Seus dados sincronizados continuam salvos no seu Google Drive. '
-                    'Os dados locais deste aparelho serão limpos para evitar misturar contas.',
-                  ),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(ctx, false),
-                      child: const Text('CANCELAR'),
+          if (ref.read(googleDriveSyncControllerProvider).isSignedIn)
+            ListTile(
+              leading: const Icon(Icons.logout, color: SwSupportColors.error),
+              title: const Text(
+                'Sair da conta',
+                style: TextStyle(color: SwSupportColors.error),
+              ),
+              onTap: () async {
+                Navigator.pop(sheetContext);
+                final ok = await showDialog<bool>(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: const Text('Sair da conta?'),
+                    content: const Text(
+                      'Antes de limpar os dados deste aparelho, tentaremos enviar '
+                      'suas alterações pendentes para o Google Drive.',
                     ),
-                    ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: SwSupportColors.error,
-                        foregroundColor: SwNeutralColors.white,
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx, false),
+                        child: const Text('CANCELAR'),
                       ),
-                      onPressed: () => Navigator.pop(ctx, true),
-                      child: const Text('SAIR'),
+                      ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: SwSupportColors.error,
+                          foregroundColor: SwNeutralColors.white,
+                        ),
+                        onPressed: () => Navigator.pop(ctx, true),
+                        child: const Text('SAIR'),
+                      ),
+                    ],
+                  ),
+                );
+                if (ok != true) return;
+                final notifier =
+                    ref.read(googleDriveSyncControllerProvider.notifier);
+                final signedOut = await notifier.signOutAndClearLocal();
+                if (!context.mounted) return;
+                if (signedOut) {
+                  context.go(SwRoutes.login);
+                  return;
+                }
+                final force = await showDialog<bool>(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: const Text('Falha ao sincronizar'),
+                    content: const Text(
+                      'Não foi possível enviar suas alterações ao Google Drive. '
+                      'Se você sair agora, alterações não sincronizadas serão perdidas.',
                     ),
-                  ],
-                ),
-              );
-              if (ok == true) {
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx, false),
+                        child: const Text('CANCELAR'),
+                      ),
+                      ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: SwSupportColors.error,
+                          foregroundColor: SwNeutralColors.white,
+                        ),
+                        onPressed: () => Navigator.pop(ctx, true),
+                        child: const Text('SAIR SEM SINCRONIZAR'),
+                      ),
+                    ],
+                  ),
+                );
+                if (force == true) {
+                  await notifier.signOutAndClearLocal(forceOffline: true);
+                  if (context.mounted) {
+                    context.go(SwRoutes.login);
+                  }
+                }
+              },
+            )
+          else ...[
+            ListTile(
+              leading: const Icon(
+                Icons.cloud_upload_outlined,
+                color: SwBrandColors.primary,
+              ),
+              title: const Text('Conectar Google Drive'),
+              subtitle: const Text(
+                'Proteja seus dados locais com backup privado na nuvem',
+                style: TextStyle(color: SwNeutralColors.gray400, fontSize: 12),
+              ),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                context.push(SwRoutes.profileSettings);
+              },
+            ),
+            const Divider(height: 1),
+            ListTile(
+              leading:
+                  const Icon(Icons.login_rounded, color: SwNeutralColors.gray300),
+              title: const Text('Ir para tela de login'),
+              subtitle: const Text(
+                'Mantém todos os seus dados salvos neste aparelho',
+                style: TextStyle(color: SwNeutralColors.gray400, fontSize: 12),
+              ),
+              onTap: () async {
+                Navigator.pop(sheetContext);
                 await ref
                     .read(googleDriveSyncControllerProvider.notifier)
-                    .signOutAndClearLocal();
+                    .returnToLoginWithoutClearing();
                 if (context.mounted) {
                   context.go(SwRoutes.login);
                 }
-              }
-            },
-          ),
+              },
+            ),
+          ],
             ],
           ),
         ),

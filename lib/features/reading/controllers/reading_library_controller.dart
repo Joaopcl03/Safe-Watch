@@ -133,6 +133,7 @@ class ReadingSettings {
     this.dataSaver = false,
     this.allowErotica = false,
     this.preferredLanguage = 'both',
+    this.autoTranslateSynopsis = false,
   });
 
   final bool dataSaver;
@@ -141,15 +142,21 @@ class ReadingSettings {
   /// `'both'` (`PT-BR` + fallback `EN`), `'pt-br'`, ou `'en'`.
   final String preferredLanguage;
 
+  /// Envia sinopses em inglês de obras NÃO privadas ao serviço MyMemory.
+  final bool autoTranslateSynopsis;
+
   ReadingSettings copyWith({
     bool? dataSaver,
     bool? allowErotica,
     String? preferredLanguage,
+    bool? autoTranslateSynopsis,
   }) {
     return ReadingSettings(
       dataSaver: dataSaver ?? this.dataSaver,
       allowErotica: allowErotica ?? this.allowErotica,
       preferredLanguage: preferredLanguage ?? this.preferredLanguage,
+      autoTranslateSynopsis:
+          autoTranslateSynopsis ?? this.autoTranslateSynopsis,
     );
   }
 }
@@ -172,25 +179,39 @@ class ReadingSettingsController extends Notifier<ReadingSettings> {
       dataSaver: prefs.getBool(kPrefsReadingDataSaverKey) ?? false,
       allowErotica: prefs.getBool(kPrefsReadingAllowEroticaKey) ?? false,
       preferredLanguage: prefs.getString(kPrefsReadingLangKey) ?? 'both',
+      autoTranslateSynopsis:
+          prefs.getBool(kPrefsReadingAutoTranslateKey) ?? false,
     );
   }
+
+  Future<void> reload() => _load();
 
   Future<void> setDataSaver(bool value) async {
     state = state.copyWith(dataSaver: value);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(kPrefsReadingDataSaverKey, value);
+    ref.read(googleDriveSyncControllerProvider.notifier).scheduleAutoSync();
   }
 
   Future<void> setAllowErotica(bool value) async {
     state = state.copyWith(allowErotica: value);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(kPrefsReadingAllowEroticaKey, value);
+    ref.read(googleDriveSyncControllerProvider.notifier).scheduleAutoSync();
   }
 
   Future<void> setPreferredLanguage(String lang) async {
     state = state.copyWith(preferredLanguage: lang);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(kPrefsReadingLangKey, lang);
+    ref.read(googleDriveSyncControllerProvider.notifier).scheduleAutoSync();
+  }
+
+  Future<void> setAutoTranslateSynopsis(bool value) async {
+    state = state.copyWith(autoTranslateSynopsis: value);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(kPrefsReadingAutoTranslateKey, value);
+    ref.read(googleDriveSyncControllerProvider.notifier).scheduleAutoSync();
   }
 }
 
@@ -687,6 +708,11 @@ class ReadingLibraryController extends AsyncNotifier<List<ReadingItemModel>> {
 
   Future<void> removeItem(String id) async {
     await _repo.removeItem(id);
+    await _refreshAndSync();
+  }
+
+  Future<void> restoreItem(ReadingItemModel item) async {
+    await _repo.upsertItem(item);
     await _refreshAndSync();
   }
 }

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/widgets.dart';
 import 'package:go_router/go_router.dart';
 import 'package:safe_watch/features/auth/templates/login_template.dart';
@@ -48,7 +49,7 @@ GoRouter createAppRouter({String initialLocation = SwRoutes.login}) {
   return GoRouter(
     navigatorKey: rootNavigatorKey,
     initialLocation: initialLocation,
-    debugLogDiagnostics: true,
+    debugLogDiagnostics: kDebugMode,
     routes: <RouteBase>[
       GoRoute(
         path: SwRoutes.login,

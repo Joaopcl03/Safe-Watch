@@ -46,6 +46,9 @@ class _InMemoryRepo implements WatchedListRepositoryInterface {
   Future<void> importBackupJson(String jsonString) async {}
 
   @override
+  Future<void> importMergedBackupJson(String jsonString) async {}
+
+  @override
   Future<bool> isMediaInList(int mediaId) async =>
       _items.any((i) => i.mediaId == mediaId);
 

@@ -1,10 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:safe_watch/core/services/google_drive_sync_service.dart';
 import 'package:safe_watch/features/profile/controllers/custom_lists_controller.dart';
 import 'package:safe_watch/features/profile/controllers/user_profile_controller.dart';
-import 'package:safe_watch/features/profile/models/user_profile_model.dart';
 import 'package:safe_watch/features/reading/controllers/reading_library_controller.dart';
 import 'package:safe_watch/features/watched_list/controllers/watched_list_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -28,6 +28,7 @@ class GoogleDriveSyncState {
     this.errorMessage,
     this.cloudBackupExists = false,
     this.cloudBackupModifiedAt,
+    this.autoSyncPaused = false,
   });
 
   final bool isSignedIn;
@@ -39,6 +40,10 @@ class GoogleDriveSyncState {
   final String? errorMessage;
   final bool cloudBackupExists;
   final DateTime? cloudBackupModifiedAt;
+
+  /// Quando `true`, o auto-sync fica pausado (ex.: após limpar dados locais)
+  /// para evitar sobrescrever acidentalmente o backup completo no Google Drive.
+  final bool autoSyncPaused;
 
   GoogleDriveSyncState copyWith({
     bool? isSignedIn,
@@ -52,6 +57,7 @@ class GoogleDriveSyncState {
     bool clearError = false,
     bool? cloudBackupExists,
     DateTime? cloudBackupModifiedAt,
+    bool? autoSyncPaused,
   }) {
     return GoogleDriveSyncState(
       isSignedIn: isSignedIn ?? this.isSignedIn,
@@ -64,6 +70,7 @@ class GoogleDriveSyncState {
       cloudBackupExists: cloudBackupExists ?? this.cloudBackupExists,
       cloudBackupModifiedAt:
           cloudBackupModifiedAt ?? this.cloudBackupModifiedAt,
+      autoSyncPaused: autoSyncPaused ?? this.autoSyncPaused,
     );
   }
 }
@@ -73,8 +80,8 @@ final googleDriveSyncControllerProvider =
   GoogleDriveSyncController.new,
 );
 
-/// Controla login Google, upload/download em `appDataFolder`, modo visitante,
-/// auto-sync bidirecional e logout completo com limpeza local.
+/// Controla login Google, upload/download em `appDataFolder`, merge seguro
+/// entre dispositivos, proteção contra sobrescrita vazia e logout seguro.
 class GoogleDriveSyncController extends Notifier<GoogleDriveSyncState> {
   Timer? _autoSyncTimer;
   String? _cachedFileId;
@@ -89,6 +96,36 @@ class GoogleDriveSyncController extends Notifier<GoogleDriveSyncState> {
 
   GoogleDriveSyncService get _service =>
       ref.read(googleDriveSyncServiceProvider);
+
+  static bool _isEmptyBackupJson(String jsonStr) {
+    try {
+      final decoded = jsonDecode(jsonStr);
+      if (decoded is! Map<String, dynamic>) return true;
+      final items = decoded['items'];
+      final lists = decoded['customLists'];
+      final reading = decoded['readingLibrary'];
+      final hasItems = items is List && items.isNotEmpty;
+      final hasLists = lists is List && lists.isNotEmpty;
+      final hasReading = reading is List && reading.isNotEmpty;
+      return !hasItems && !hasLists && !hasReading;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  Future<bool> _hasAnyLocalData() async {
+    final json =
+        await ref.read(watchedListRepositoryProvider).exportBackupJson();
+    return !_isEmptyBackupJson(json);
+  }
+
+  Future<void> _reloadAllControllers() async {
+    await ref.read(customListsControllerProvider.notifier).reload();
+    await ref.read(userProfileControllerProvider.notifier).reload();
+    await ref.read(readingLibraryControllerProvider.notifier).reload();
+    await ref.read(customMangaSourcesProvider.notifier).reload();
+    await ref.read(readingSettingsProvider.notifier).reload();
+  }
 
   Future<void> _restoreSession() async {
     try {
@@ -133,14 +170,20 @@ class GoogleDriveSyncController extends Notifier<GoogleDriveSyncState> {
 
       final hasPendingLocal = lastLocalDt != null &&
           (lastDt == null || lastLocalDt.isAfter(lastDt));
+      final cloudChanged = cloudDt != null &&
+          (lastDt == null || cloudDt.difference(lastDt).inSeconds > 5);
 
-      if (cloudDt != null &&
-          (lastDt == null || cloudDt.difference(lastDt).inSeconds > 5) &&
-          (lastLocalDt == null ||
-              cloudDt.difference(lastLocalDt).inSeconds > 5)) {
-        await restoreFromDrive();
+      if (cloudChanged && hasPendingLocal) {
+        // Alterações em ambos os lados: faz merge seguro e reenvia resultado.
+        final mergedOk = await restoreFromDrive(mergeWithLocal: true);
+        if (mergedOk) {
+          await uploadNow(allowEmptyOverwrite: true);
+        }
+      } else if (cloudChanged) {
+        final hasLocal = await _hasAnyLocalData();
+        await restoreFromDrive(mergeWithLocal: hasLocal);
       } else if (hasPendingLocal || backup == null) {
-        await uploadNow();
+        await uploadNow(allowEmptyOverwrite: backup == null);
       }
     } catch (_) {
       // Sem sessão anterior ou Play Services indisponível — segue em modo local.
@@ -149,8 +192,8 @@ class GoogleDriveSyncController extends Notifier<GoogleDriveSyncState> {
 
   /// Fluxo principal da tela de Login:
   /// - Faz login com Google
-  /// - Se já existe backup nessa conta Drive, restaura automaticamente
-  /// - Se é um usuário novo, limpa dados locais, cria perfil com nome/foto Google e envia backup inicial
+  /// - Se já existe backup nessa conta Drive, mescla com dados locais (ou restaura se local estiver vazio)
+  /// - Se é um usuário novo, preserva dados locais existentes, atualiza perfil se padrão e envia backup inicial
   Future<bool> signInFromLoginScreen() async {
     state = state.copyWith(isSyncing: true, clearError: true);
     try {
@@ -178,26 +221,38 @@ class GoogleDriveSyncController extends Notifier<GoogleDriveSyncState> {
         photoUrl: account.photoUrl,
         cloudBackupExists: backup != null,
         cloudBackupModifiedAt: backup?.modifiedTime?.toLocal(),
+        autoSyncPaused: false,
         clearError: true,
       );
 
+      final hasLocal = await _hasAnyLocalData();
       if (backup != null) {
-        await restoreFromDrive();
+        final ok = await restoreFromDrive(mergeWithLocal: hasLocal);
+        if (ok && hasLocal) {
+          await uploadNow(allowEmptyOverwrite: true);
+        }
       } else {
-        await ref.read(watchedListControllerProvider.notifier).clearAllLocalData();
-        final newProfile = UserProfileModel(
-          displayName: (account.displayName?.trim().isNotEmpty ?? false)
-              ? account.displayName!.trim()
-              : account.email.split('@').first,
-          avatarUrl: account.photoUrl ?? '',
-          country: 'Brasil',
-        );
-        await ref
-            .read(watchedListRepositoryProvider)
-            .saveUserProfile(newProfile);
-        await ref.read(customListsControllerProvider.notifier).reload();
-        await ref.read(userProfileControllerProvider.notifier).reload();
-        await uploadNow();
+        // Nunca apaga dados locais criados em modo visitante ao conectar uma conta nova.
+        final repo = ref.read(watchedListRepositoryProvider);
+        final currentProfile = await repo.getUserProfile();
+        final isDefaultProfile = currentProfile.displayName.trim().isEmpty ||
+            currentProfile.displayName == 'Visitante';
+        if (isDefaultProfile) {
+          final newProfile = currentProfile.copyWith(
+            displayName: (account.displayName?.trim().isNotEmpty ?? false)
+                ? account.displayName!.trim()
+                : account.email.split('@').first,
+            avatarUrl: currentProfile.avatarUrl.isNotEmpty
+                ? currentProfile.avatarUrl
+                : (account.photoUrl ?? ''),
+            country: currentProfile.country.isNotEmpty
+                ? currentProfile.country
+                : 'Brasil',
+          );
+          await repo.saveUserProfile(newProfile);
+        }
+        await _reloadAllControllers();
+        await uploadNow(allowEmptyOverwrite: true);
       }
 
       final prefs = await SharedPreferences.getInstance();
@@ -249,10 +304,11 @@ class GoogleDriveSyncController extends Notifier<GoogleDriveSyncState> {
         isSyncing: false,
         cloudBackupExists: backup != null,
         cloudBackupModifiedAt: backup?.modifiedTime?.toLocal(),
+        autoSyncPaused: false,
         clearError: true,
       );
       if (backup == null) {
-        await uploadNow();
+        await uploadNow(allowEmptyOverwrite: true);
         return false;
       }
       return true;
@@ -265,8 +321,20 @@ class GoogleDriveSyncController extends Notifier<GoogleDriveSyncState> {
     }
   }
 
+  /// Deve ser chamado após "Limpar dados locais" para pausar o auto-sync e
+  /// impedir que um novo item sobrescreva o backup completo na nuvem.
+  Future<void> onLocalDataCleared() async {
+    _autoSyncTimer?.cancel();
+    if (state.isSignedIn) {
+      state = state.copyWith(autoSyncPaused: true, clearError: true);
+    }
+  }
+
   /// Envia os dados locais atuais para `appDataFolder/safewatch_backup.json`.
-  Future<bool> uploadNow() async {
+  ///
+  /// Recusa sobrescrever um backup existente na nuvem com uma biblioteca local
+  /// vazia, a menos que [allowEmptyOverwrite] seja `true`.
+  Future<bool> uploadNow({bool allowEmptyOverwrite = false}) async {
     state = state.copyWith(isSyncing: true, clearError: true);
     try {
       final token = await _service.getAccessToken();
@@ -277,9 +345,21 @@ class GoogleDriveSyncController extends Notifier<GoogleDriveSyncState> {
         );
         return false;
       }
-      _cachedFileId ??= (await _service.findBackupFile(token))?.fileId;
       final json =
           await ref.read(watchedListRepositoryProvider).exportBackupJson();
+
+      if (!allowEmptyOverwrite &&
+          state.cloudBackupExists &&
+          _isEmptyBackupJson(json)) {
+        state = state.copyWith(
+          isSyncing: false,
+          errorMessage:
+              'Envio bloqueado para proteger seu backup na nuvem: a biblioteca local está vazia.',
+        );
+        return false;
+      }
+
+      _cachedFileId ??= (await _service.findBackupFile(token))?.fileId;
       final meta = await _service.uploadBackup(
         token,
         json,
@@ -294,6 +374,7 @@ class GoogleDriveSyncController extends Notifier<GoogleDriveSyncState> {
         lastSyncedAt: nowUtc.toLocal(),
         cloudBackupExists: true,
         cloudBackupModifiedAt: nowUtc.toLocal(),
+        autoSyncPaused: false,
         clearError: true,
       );
       return true;
@@ -306,8 +387,11 @@ class GoogleDriveSyncController extends Notifier<GoogleDriveSyncState> {
     }
   }
 
-  /// Baixa o backup do Google Drive e substitui os dados locais do aparelho.
-  Future<bool> restoreFromDrive() async {
+  /// Baixa o backup do Google Drive e restaura localmente.
+  ///
+  /// Quando [mergeWithLocal] é `true`, faz merge inteligente em vez de
+  /// substituir todos os dados locais.
+  Future<bool> restoreFromDrive({bool mergeWithLocal = false}) async {
     state = state.copyWith(isSyncing: true, clearError: true);
     try {
       final token = await _service.getAccessToken();
@@ -329,13 +413,13 @@ class GoogleDriveSyncController extends Notifier<GoogleDriveSyncState> {
       }
       _cachedFileId = backup.fileId;
       final json = await _service.downloadBackup(token, backup.fileId);
-      await ref
-          .read(watchedListControllerProvider.notifier)
-          .importBackupJson(json);
-      await ref.read(customListsControllerProvider.notifier).reload();
-      await ref.read(userProfileControllerProvider.notifier).reload();
-      await ref.read(readingLibraryControllerProvider.notifier).reload();
-      await ref.read(customMangaSourcesProvider.notifier).reload();
+      final watchedNotifier = ref.read(watchedListControllerProvider.notifier);
+      if (mergeWithLocal) {
+        await watchedNotifier.importMergedBackupJson(json);
+      } else {
+        await watchedNotifier.importBackupJson(json);
+      }
+      await _reloadAllControllers();
 
       final nowUtc = backup.modifiedTime?.toUtc() ?? DateTime.now().toUtc();
       final prefs = await SharedPreferences.getInstance();
@@ -345,6 +429,7 @@ class GoogleDriveSyncController extends Notifier<GoogleDriveSyncState> {
         lastSyncedAt: nowUtc.toLocal(),
         cloudBackupExists: true,
         cloudBackupModifiedAt: nowUtc.toLocal(),
+        autoSyncPaused: false,
         clearError: true,
       );
       return true;
@@ -359,6 +444,8 @@ class GoogleDriveSyncController extends Notifier<GoogleDriveSyncState> {
 
   /// Agenda sincronização silenciosa (debounce de 3s) após alterações locais.
   void scheduleAutoSync() {
+    if (state.autoSyncPaused) return;
+
     final nowIso = DateTime.now().toUtc().toIso8601String();
     SharedPreferences.getInstance()
         .then((prefs) => prefs.setString(_kPrefsLastLocalModified, nowIso))
@@ -372,22 +459,33 @@ class GoogleDriveSyncController extends Notifier<GoogleDriveSyncState> {
           await restore;
         } catch (_) {}
       }
-      if (state.isSignedIn && !state.isSyncing) {
+      if (state.isSignedIn && !state.isSyncing && !state.autoSyncPaused) {
         await uploadNow();
       }
     });
   }
 
-  /// Faz logout completo: tenta enviar alterações pendentes ao Drive,
-  /// desconecta a conta Google e limpa os dados locais do aparelho para
-  /// não misturar contas.
-  Future<void> signOutAndClearLocal() async {
+  /// Volta para a tela de login sem apagar os dados locais (para visitantes).
+  Future<void> returnToLoginWithoutClearing() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(kPrefsAuthModeKey);
+  }
+
+  /// Faz logout seguro:
+  /// - Tenta enviar alterações pendentes antes de limpar os dados locais
+  /// - Se o upload falhar e [forceOffline] for `false`, retorna `false` sem
+  ///   apagar dados locais nem desconectar a conta
+  Future<bool> signOutAndClearLocal({bool forceOffline = false}) async {
     _autoSyncTimer?.cancel();
-    if (state.isSignedIn) {
-      try {
-        await uploadNow();
-      } catch (_) {
-        // Segue o logout mesmo offline.
+    if (state.isSignedIn && !state.autoSyncPaused) {
+      final uploaded = await uploadNow();
+      if (!uploaded && !forceOffline) {
+        state = state.copyWith(
+          errorMessage:
+              'Não foi possível sincronizar suas alterações antes de sair. '
+              'Verifique sua conexão ou confirme sair sem sincronizar.',
+        );
+        return false;
       }
     }
     _cachedFileId = null;
@@ -397,14 +495,12 @@ class GoogleDriveSyncController extends Notifier<GoogleDriveSyncState> {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(kPrefsAuthModeKey);
     await ref.read(watchedListControllerProvider.notifier).clearAllLocalData();
-    await ref.read(customListsControllerProvider.notifier).reload();
-    await ref.read(userProfileControllerProvider.notifier).reload();
-    await ref.read(readingLibraryControllerProvider.notifier).reload();
-    await ref.read(customMangaSourcesProvider.notifier).reload();
+    await _reloadAllControllers();
     state = const GoogleDriveSyncState();
+    return true;
   }
 
-  Future<void> signOut() => signOutAndClearLocal();
+  Future<bool> signOut() => signOutAndClearLocal();
 
   static String _friendlyError(Object e) {
     final msg = e.toString();

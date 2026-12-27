@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:safe_watch/core/routes/app_route.dart';
+import 'package:safe_watch/core/services/secure_storage_service.dart';
 import 'package:safe_watch/features/reading/controllers/reading_library_controller.dart';
 import 'package:safe_watch/main.dart';
 import 'package:safe_watch/features/reading/models/custom_manga_source_config.dart';
@@ -18,11 +19,23 @@ import 'package:safe_watch/features/reading/repositories/mangadex_manga_source.d
 import 'package:safe_watch/features/reading/repositories/mangalivre_manga_source.dart';
 import 'package:safe_watch/features/reading/repositories/reading_library_repository.dart';
 import 'package:safe_watch/features/reading/repositories/weebcentral_manga_source.dart';
+import 'package:safe_watch/features/reading/services/private_area_lock_service.dart';
 import 'package:safe_watch/features/reading/templates/manga_detail_template.dart';
 import 'package:safe_watch/features/reading/templates/manga_reader_template.dart';
 import 'package:safe_watch/features/reading/templates/reading_template.dart';
 import 'package:safe_watch/features/watched_list/repositories/watched_list_repository.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _TestPrivateAreaLockService extends PrivateAreaLockService {
+  _TestPrivateAreaLockService()
+      : super(secureStorage: SecureStorageService.inMemory());
+
+  @override
+  Future<bool> canCheckBiometrics() async => false;
+
+  @override
+  Future<bool> authenticateWithBiometrics() async => false;
+}
 
 class _FakeAltMangaSource implements MangaSourceInterface {
   _FakeAltMangaSource({
@@ -643,6 +656,8 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
+            privateAreaLockServiceProvider
+                .overrideWithValue(_TestPrivateAreaLockService()),
             readingLibraryRepositoryProvider.overrideWithValue(repo),
             mangaSourceProvider.overrideWithValue(_FakeMangaSource(const [])),
           ],
@@ -659,11 +674,19 @@ void main() {
       // Abre a Área Privada pelo ícone discreto de cadeado no canto superior.
       await tester.tap(find.byTooltip('Área privada'));
       await tester.pumpAndSettle();
-      expect(find.text('Área Privada'), findsAtLeastNWidgets(1));
-      expect(find.text('Desbloquear'), findsOneWidget);
+      expect(find.text('Criar PIN da Área Privada'), findsOneWidget);
+      expect(find.text('Definir PIN e Desbloquear'), findsOneWidget);
 
-      // Desbloqueia e verifica que a obra madura aparece separada.
-      await tester.tap(find.text('Desbloquear'));
+      // Cria PIN e verifica que a obra madura aparece separada.
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Novo PIN (4 a 6 dígitos)'),
+        '1234',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Confirmar PIN'),
+        '1234',
+      );
+      await tester.tap(find.text('Definir PIN e Desbloquear'));
       await tester.pumpAndSettle();
       expect(find.text('Biblioteca (1)'), findsOneWidget);
       expect(find.text('Adult Manhwa'), findsAtLeastNWidgets(1));
@@ -914,6 +937,8 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
+            privateAreaLockServiceProvider
+                .overrideWithValue(_TestPrivateAreaLockService()),
             readingLibraryRepositoryProvider.overrideWithValue(repo),
             mangaSourceProvider.overrideWithValue(_FakeMangaSource(const [])),
             mangaSynopsisTranslatorProvider.overrideWithValue(_FakeTranslator()),
@@ -923,10 +948,18 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Abre Área Privada via GoRouter
+      // Abre Área Privada via GoRouter e cria PIN
       await tester.tap(find.byTooltip('Área privada'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Desbloquear'));
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Novo PIN (4 a 6 dígitos)'),
+        '4321',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Confirmar PIN'),
+        '4321',
+      );
+      await tester.tap(find.text('Definir PIN e Desbloquear'));
       await tester.pumpAndSettle();
       expect(find.text('Biblioteca (1)'), findsOneWidget);
 
@@ -1012,7 +1045,7 @@ void main() {
 
       final exported = await watchedRepo.exportBackupJson();
       final parsed = jsonDecode(exported) as Map<String, dynamic>;
-      expect(parsed['version'], 2);
+      expect(parsed['version'], 3);
       expect((parsed['readingLibrary'] as List).length, 1);
 
       await watchedRepo.clearAllLocalData();

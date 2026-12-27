@@ -33,6 +33,16 @@ dependencies:
 
   # OAuth & Secure Storage
   shared_preferences: ^2.3.4
+  flutter_secure_storage: ^11.2.0
+  crypto: ^3.0.6
+
+  # Biometric / Local Lock for Private Area
+  local_auth: ^2.3.0
+
+  # File-based Backup Export / Import
+  path_provider: ^2.1.5
+  share_plus: ^13.0.0
+  file_picker: ^13.0.0
 
   # URL Launcher (OAuth browser flow)
   url_launcher: ^6.3.1

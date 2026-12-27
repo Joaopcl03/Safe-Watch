@@ -68,11 +68,18 @@ abstract final class ApiConfig {
   /// Redirect URI para OAuth do Trakt.
   static String get traktRedirectUri => EnvConfig.traktRedirectUri;
 
-  /// URL de autorização OAuth do Trakt.
-  static String get traktAuthUrl =>
+  /// Constrói URL de autorização OAuth do Trakt com proteção CSRF (`state`)
+  /// e PKCE (`code_challenge` S256).
+  static String buildTraktAuthUrl({
+    required String state,
+    required String codeChallenge,
+  }) =>
       'https://trakt.tv/oauth/authorize?response_type=code'
-      '&client_id=$traktClientId'
-      '&redirect_uri=${Uri.encodeComponent(traktRedirectUri)}';
+      '&client_id=${Uri.encodeComponent(traktClientId)}'
+      '&redirect_uri=${Uri.encodeComponent(traktRedirectUri)}'
+      '&state=${Uri.encodeComponent(state)}'
+      '&code_challenge=${Uri.encodeComponent(codeChallenge)}'
+      '&code_challenge_method=S256';
 
   // ── TheTVDB ──────────────────────────────────────────────────────────────
 

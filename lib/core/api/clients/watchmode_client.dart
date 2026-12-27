@@ -62,7 +62,6 @@ class WatchmodeClient {
     final response = await _dio.get<Map<String, dynamic>>(
       '/search/',
       queryParameters: {
-        'apiKey': ApiConfig.watchmodeApiKey,
         'search_field': type,
         'search_value': tmdbId,
       },
@@ -86,7 +85,6 @@ class WatchmodeClient {
     final response = await _dio.get<List<dynamic>>(
       '/title/$titleId/sources/',
       queryParameters: {
-        'apiKey': ApiConfig.watchmodeApiKey,
         'regions': regions,
       },
     );
@@ -101,7 +99,6 @@ class WatchmodeClient {
     final response = await _dio.get<Map<String, dynamic>>(
       '/title/$titleId/details/',
       queryParameters: {
-        'apiKey': ApiConfig.watchmodeApiKey,
         'append_to_response': 'sources',
       },
     );
@@ -117,7 +114,6 @@ class WatchmodeClient {
     final response = await _dio.get<List<dynamic>>(
       '/sources/',
       queryParameters: {
-        'apiKey': ApiConfig.watchmodeApiKey,
         'regions': regions,
       },
     );

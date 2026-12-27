@@ -103,9 +103,34 @@ class _ListsTemplateState extends ConsumerState<ListsTemplate> {
               ),
               onTap: () async {
                 Navigator.pop(ctx);
-                await ref
-                    .read(customListsControllerProvider.notifier)
-                    .deleteList(list.id);
+                final confirm = await showDialog<bool>(
+                  context: context,
+                  builder: (dCtx) => AlertDialog(
+                    title: Text('Excluir lista "${list.name}"?'),
+                    content: const Text(
+                      'A lista será removida, mas os filmes e séries continuarão na sua biblioteca.',
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(dCtx, false),
+                        child: const Text('CANCELAR'),
+                      ),
+                      ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: SwSupportColors.error,
+                          foregroundColor: SwNeutralColors.white,
+                        ),
+                        onPressed: () => Navigator.pop(dCtx, true),
+                        child: const Text('EXCLUIR'),
+                      ),
+                    ],
+                  ),
+                );
+                if (confirm == true) {
+                  await ref
+                      .read(customListsControllerProvider.notifier)
+                      .deleteList(list.id);
+                }
               },
             ),
             ],

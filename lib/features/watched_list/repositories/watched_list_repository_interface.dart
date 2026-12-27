@@ -46,9 +46,12 @@ abstract interface class WatchedListRepositoryInterface {
   /// Limpa todos os dados locais do aparelho (biblioteca, listas, perfil e timestamps de sync).
   Future<void> clearAllLocalData();
 
-  /// Exporta biblioteca, listas e perfil como JSON.
+  /// Exporta biblioteca, listas, perfil, leitura e preferências como JSON.
   Future<String> exportBackupJson();
 
-  /// Importa backup JSON e substitui os dados locais.
+  /// Importa backup JSON e substitui os dados locais (valida antes de gravar).
   Future<void> importBackupJson(String jsonString);
+
+  /// Mescla o backup JSON informado com os dados locais sem perder progresso.
+  Future<void> importMergedBackupJson(String jsonString);
 }

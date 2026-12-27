@@ -100,6 +100,9 @@ class _MangaDetailTemplateState extends ConsumerState<MangaDetailTemplate> {
 
   Future<void> _maybeTranslateSynopsis(MangaModel manga, int token) async {
     if (manga.description.isEmpty) return;
+    // Privacidade: nunca envia sinopses de obras privadas nem sem opt-in explícito.
+    if (manga.isAdult) return;
+    if (!ref.read(readingSettingsProvider).autoTranslateSynopsis) return;
     final lang = manga.descriptionLanguage.toLowerCase();
     if (lang == 'pt-br' || lang == 'pt') return;
     if (_nativePtBrSynopsis != null && _nativePtBrSynopsis!.isNotEmpty) return;

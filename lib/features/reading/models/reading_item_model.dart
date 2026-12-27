@@ -320,10 +320,40 @@ const _kSpinOffTokens = <String>{
   'gaiden',
   'sequel',
   'spin',
+  'spinoff',
+  're',
+  'zero',
+  'next',
+  'new',
+  'returns',
+  'reloaded',
+  'after',
+  'before',
+  'origin',
+  'origins',
+  'chronicles',
+  'extra',
+  'special',
+  'ex',
+  'ova',
   '2',
   '3',
+  '4',
+  '5',
   'ii',
   'iii',
+  'iv',
+  'v',
+  'book',
+  'arc',
+  'stories',
+  'tales',
+  'remake',
+  'reboot',
+  'dark',
+  'black',
+  'red',
+  'blue',
 };
 
 /// Normaliza um título para comparação segura entre fontes diferentes.
@@ -385,6 +415,9 @@ bool areSameMangaTitle(String a, String b) {
 
   final suffix = longer.substring(shorter.length).trim();
   final suffixTokens = suffix.split(' ').where((w) => w.isNotEmpty).toSet();
+  if (suffixTokens.length != 1 || (shorter.length / longer.length) < 0.55) {
+    return false;
+  }
   if (suffixTokens.intersection(_kSpinOffTokens).isNotEmpty) {
     return false;
   }

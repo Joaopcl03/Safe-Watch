@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:safe_watch/core/routes/app_route.dart';
@@ -9,6 +10,7 @@ import 'package:safe_watch/features/reading/controllers/manga_discover_controlle
 import 'package:safe_watch/features/reading/controllers/reading_library_controller.dart';
 import 'package:safe_watch/features/reading/models/manga_model.dart';
 import 'package:safe_watch/features/reading/models/reading_item_model.dart';
+import 'package:safe_watch/features/reading/services/private_area_lock_service.dart';
 import 'package:safe_watch/features/reading/templates/manga_detail_template.dart';
 import 'package:safe_watch/shared/widgets/sw_brand_widgets.dart';
 import 'package:safe_watch/shared/widgets/sw_media_widgets.dart';
@@ -491,9 +493,52 @@ class _ReadingLibraryTabState extends ConsumerState<_ReadingLibraryTab>
                   'Remover da biblioteca',
                   style: TextStyle(color: SwSupportColors.error),
                 ),
-                onTap: () {
+                onTap: () async {
                   Navigator.pop(ctx);
-                  notifier.removeItem(item.id);
+                  final hasProgress = item.readChapterKeys.isNotEmpty ||
+                      item.lastReadChapter.isNotEmpty;
+                  if (hasProgress) {
+                    final confirm = await showDialog<bool>(
+                      context: context,
+                      builder: (dCtx) => AlertDialog(
+                        title: Text('Remover "${item.title}"?'),
+                        content: const Text(
+                          'Você já tem capítulos marcados como lidos nesta obra.',
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(dCtx, false),
+                            child: const Text('CANCELAR'),
+                          ),
+                          ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: SwSupportColors.error,
+                              foregroundColor: SwNeutralColors.white,
+                            ),
+                            onPressed: () => Navigator.pop(dCtx, true),
+                            child: const Text('REMOVER'),
+                          ),
+                        ],
+                      ),
+                    );
+                    if (confirm != true) return;
+                  }
+                  final removedSnapshot = item;
+                  await notifier.removeItem(item.id);
+                  if (!mounted) return;
+                  ScaffoldMessenger.of(context)
+                    ..hideCurrentSnackBar()
+                    ..showSnackBar(
+                      SnackBar(
+                        content: Text('"${item.title}" removido da biblioteca'),
+                        duration: const Duration(seconds: 4),
+                        action: SnackBarAction(
+                          label: 'DESFAZER',
+                          textColor: SwBrandColors.primary,
+                          onPressed: () => notifier.restoreItem(removedSnapshot),
+                        ),
+                      ),
+                    );
                 },
               ),
             ],
@@ -1206,12 +1251,259 @@ class PrivateReadingTemplate extends ConsumerStatefulWidget {
 }
 
 class _PrivateReadingTemplateState
-    extends ConsumerState<PrivateReadingTemplate> {
+    extends ConsumerState<PrivateReadingTemplate>
+    with WidgetsBindingObserver {
   int _subTab = 0; // 0 = Biblioteca, 1 = Descobrir
+  bool _checkingLock = true;
+  bool _hasPin = false;
+  bool _biometricAvailable = false;
+  bool _biometricEnabled = false;
+  bool _enableBioOnSetup = false;
+  String? _pinError;
+  int _failedAttempts = 0;
+  DateTime? _cooldownUntil;
+
+  final TextEditingController _pinCtrl = TextEditingController();
+  final TextEditingController _confirmPinCtrl = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _loadLockMetadata();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _pinCtrl.dispose();
+    _confirmPinCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      // Bloqueia automaticamente ao minimizar ou alternar de aplicativo.
+      ref.read(privateAreaUnlockedProvider.notifier).state = false;
+      _pinCtrl.clear();
+      _confirmPinCtrl.clear();
+    }
+  }
+
+  Future<void> _loadLockMetadata() async {
+    final lock = ref.read(privateAreaLockServiceProvider);
+    final hasPin = await lock.hasPin();
+    final canBio = await lock.canCheckBiometrics();
+    final bioEnabled = await lock.isBiometricEnabled();
+    if (!mounted) return;
+    setState(() {
+      _hasPin = hasPin;
+      _biometricAvailable = canBio;
+      _biometricEnabled = bioEnabled;
+      _enableBioOnSetup = canBio;
+      _checkingLock = false;
+    });
+  }
+
+  Future<void> _setupPinAndUnlock() async {
+    final pin = _pinCtrl.text.trim();
+    final confirm = _confirmPinCtrl.text.trim();
+    if (!PrivateAreaLockService.isValidPinFormat(pin)) {
+      setState(() => _pinError = 'Informe um PIN numérico de 4 a 6 dígitos.');
+      return;
+    }
+    if (pin != confirm) {
+      setState(() => _pinError = 'Os PINs digitados não coincidem.');
+      return;
+    }
+    final lock = ref.read(privateAreaLockServiceProvider);
+    await lock.setPin(pin);
+    await lock.setBiometricEnabled(_biometricAvailable && _enableBioOnSetup);
+    await ref.read(readingSettingsProvider.notifier).setAllowErotica(true);
+    _pinCtrl.clear();
+    _confirmPinCtrl.clear();
+    if (!mounted) return;
+    setState(() {
+      _hasPin = true;
+      _biometricEnabled = _biometricAvailable && _enableBioOnSetup;
+      _pinError = null;
+      _failedAttempts = 0;
+    });
+    ref.read(privateAreaUnlockedProvider.notifier).state = true;
+  }
+
+  Future<void> _unlockWithPin() async {
+    final now = DateTime.now();
+    if (_cooldownUntil != null && now.isBefore(_cooldownUntil!)) {
+      final secs = _cooldownUntil!.difference(now).inSeconds + 1;
+      setState(
+        () => _pinError = 'Muitas tentativas. Aguarde ${secs}s para tentar novamente.',
+      );
+      return;
+    }
+    final pin = _pinCtrl.text.trim();
+    if (!PrivateAreaLockService.isValidPinFormat(pin)) {
+      setState(() => _pinError = 'Digite um PIN de 4 a 6 dígitos.');
+      return;
+    }
+    final ok = await ref.read(privateAreaLockServiceProvider).verifyPin(pin);
+    if (!mounted) return;
+    if (ok) {
+      _pinCtrl.clear();
+      await ref.read(readingSettingsProvider.notifier).setAllowErotica(true);
+      setState(() {
+        _pinError = null;
+        _failedAttempts = 0;
+        _cooldownUntil = null;
+      });
+      ref.read(privateAreaUnlockedProvider.notifier).state = true;
+    } else {
+      final nextFails = _failedAttempts + 1;
+      setState(() {
+        _failedAttempts = nextFails;
+        if (nextFails >= 5) {
+          _cooldownUntil = DateTime.now().add(const Duration(seconds: 30));
+          _failedAttempts = 0;
+          _pinError = 'Muitas tentativas incorretas. Aguarde 30s.';
+        } else {
+          _pinError = 'PIN incorreto ($nextFails/5 tentativas).';
+        }
+      });
+    }
+  }
+
+  Future<void> _unlockWithBiometrics() async {
+    final ok =
+        await ref.read(privateAreaLockServiceProvider).authenticateWithBiometrics();
+    if (!mounted) return;
+    if (ok) {
+      await ref.read(readingSettingsProvider.notifier).setAllowErotica(true);
+      setState(() {
+        _pinError = null;
+        _failedAttempts = 0;
+      });
+      ref.read(privateAreaUnlockedProvider.notifier).state = true;
+    }
+  }
+
+  void _lockNow() {
+    ref.read(privateAreaUnlockedProvider.notifier).state = false;
+    _pinCtrl.clear();
+    _confirmPinCtrl.clear();
+    setState(() => _pinError = null);
+  }
+
+  Future<void> _showChangePinDialog() async {
+    final currentCtrl = TextEditingController();
+    final newCtrl = TextEditingController();
+    final confirmCtrl = TextEditingController();
+    String? error;
+    await showDialog<void>(
+      context: context,
+      builder: (dCtx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Alterar PIN da Área Privada'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: currentCtrl,
+                  obscureText: true,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(6),
+                  ],
+                  decoration: const InputDecoration(labelText: 'PIN atual'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: newCtrl,
+                  obscureText: true,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(6),
+                  ],
+                  decoration: const InputDecoration(
+                    labelText: 'Novo PIN (4 a 6 dígitos)',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: confirmCtrl,
+                  obscureText: true,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(6),
+                  ],
+                  decoration: const InputDecoration(labelText: 'Confirmar novo PIN'),
+                ),
+                if (error != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    error!,
+                    style: const TextStyle(
+                      color: SwSupportColors.error,
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dCtx),
+              child: const Text('CANCELAR'),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                final lock = ref.read(privateAreaLockServiceProvider);
+                final validCurrent = await lock.verifyPin(currentCtrl.text);
+                if (!validCurrent) {
+                  setDialogState(() => error = 'PIN atual incorreto.');
+                  return;
+                }
+                final nextPin = newCtrl.text.trim();
+                if (!PrivateAreaLockService.isValidPinFormat(nextPin)) {
+                  setDialogState(
+                    () => error = 'Novo PIN deve ter de 4 a 6 dígitos.',
+                  );
+                  return;
+                }
+                if (nextPin != confirmCtrl.text.trim()) {
+                  setDialogState(() => error = 'Os novos PINs não coincidem.');
+                  return;
+                }
+                await lock.setPin(nextPin);
+                if (dCtx.mounted) Navigator.pop(dCtx);
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('PIN atualizado com sucesso!')),
+                  );
+                }
+              },
+              child: const Text('SALVAR'),
+            ),
+          ],
+        ),
+      ),
+    );
+    currentCtrl.dispose();
+    newCtrl.dispose();
+    confirmCtrl.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final settings = ref.watch(readingSettingsProvider);
+    final isUnlocked = ref.watch(privateAreaUnlockedProvider);
+    final showPrivateContent = settings.allowErotica && isUnlocked;
     final allItems =
         ref.watch(readingLibraryControllerProvider).valueOrNull ?? const [];
     final privateCount = allItems.where((i) => i.isAdult).length;
@@ -1228,7 +1520,16 @@ class _PrivateReadingTemplateState
           style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
         ),
         actions: [
-          if (settings.allowErotica)
+          if (showPrivateContent) ...[
+            IconButton(
+              tooltip: 'Alterar PIN',
+              icon: const Icon(
+                Icons.pin_outlined,
+                size: 20,
+                color: SwNeutralColors.gray400,
+              ),
+              onPressed: _showChangePinDialog,
+            ),
             IconButton(
               tooltip: 'Bloquear área privada',
               icon: const Icon(
@@ -1236,78 +1537,156 @@ class _PrivateReadingTemplateState
                 size: 20,
                 color: SwNeutralColors.gray400,
               ),
-              onPressed: () => ref
-                  .read(readingSettingsProvider.notifier)
-                  .setAllowErotica(false),
+              onPressed: _lockNow,
             ),
+          ],
         ],
       ),
-      body: !settings.allowErotica
-          ? Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(24),
-                child: Container(
-                  padding: const EdgeInsets.all(22),
-                  decoration: BoxDecoration(
-                    color: SwSurfaceColors.cardElevated,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: SwSurfaceColors.cardBorder),
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        Icons.lock_outline_rounded,
-                        size: 44,
-                        color: SwNeutralColors.gray400,
+      body: _checkingLock
+          ? const Center(child: CircularProgressIndicator())
+          : !showPrivateContent
+              ? Center(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(24),
+                    child: Container(
+                      padding: const EdgeInsets.all(22),
+                      decoration: BoxDecoration(
+                        color: SwSurfaceColors.cardElevated,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: SwSurfaceColors.cardBorder),
                       ),
-                      const SizedBox(height: 12),
-                      const Text(
-                        'Área Privada',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: SwNeutralColors.white,
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      const Text(
-                        'Conteúdo maduro oculto da biblioteca principal.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: SwNeutralColors.gray400,
-                          fontSize: 13,
-                          height: 1.4,
-                        ),
-                      ),
-                      const SizedBox(height: 18),
-                      SizedBox(
-                        width: double.infinity,
-                        child: ElevatedButton.icon(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: SwBrandColors.primary,
-                            foregroundColor: const Color(0xFF05131E),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.lock_outline_rounded,
+                            size: 44,
+                            color: SwNeutralColors.gray400,
                           ),
-                          onPressed: () => ref
-                              .read(readingSettingsProvider.notifier)
-                              .setAllowErotica(true),
-                          icon: const Icon(Icons.lock_open_rounded, size: 18),
-                          label: const Text(
-                            'Desbloquear',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w800,
+                          const SizedBox(height: 12),
+                          Text(
+                            _hasPin
+                                ? 'Área Privada Bloqueada'
+                                : 'Criar PIN da Área Privada',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: SwNeutralColors.white,
+                              fontSize: 18,
+                              fontWeight: FontWeight.w700,
                             ),
                           ),
-                        ),
+                          const SizedBox(height: 8),
+                          Text(
+                            _hasPin
+                                ? 'Digite seu PIN ou use biometria para acessar o conteúdo oculto.'
+                                : 'Proteja obras maduras com um PIN salvo com criptografia neste aparelho.',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: SwNeutralColors.gray400,
+                              fontSize: 13,
+                              height: 1.4,
+                            ),
+                          ),
+                          const SizedBox(height: 18),
+                          TextField(
+                            controller: _pinCtrl,
+                            obscureText: true,
+                            keyboardType: TextInputType.number,
+                            inputFormatters: [
+                              FilteringTextInputFormatter.digitsOnly,
+                              LengthLimitingTextInputFormatter(6),
+                            ],
+                            decoration: InputDecoration(
+                              labelText: _hasPin
+                                  ? 'Digite seu PIN'
+                                  : 'Novo PIN (4 a 6 dígitos)',
+                            ),
+                            onSubmitted: (_) {
+                              if (_hasPin) _unlockWithPin();
+                            },
+                          ),
+                          if (!_hasPin) ...[
+                            const SizedBox(height: 12),
+                            TextField(
+                              controller: _confirmPinCtrl,
+                              obscureText: true,
+                              keyboardType: TextInputType.number,
+                              inputFormatters: [
+                                FilteringTextInputFormatter.digitsOnly,
+                                LengthLimitingTextInputFormatter(6),
+                              ],
+                              decoration: const InputDecoration(
+                                labelText: 'Confirmar PIN',
+                              ),
+                              onSubmitted: (_) => _setupPinAndUnlock(),
+                            ),
+                            if (_biometricAvailable) ...[
+                              const SizedBox(height: 8),
+                              SwitchListTile(
+                                contentPadding: EdgeInsets.zero,
+                                title: const Text(
+                                  'Permitir desbloqueio por biometria',
+                                  style: TextStyle(fontSize: 13),
+                                ),
+                                value: _enableBioOnSetup,
+                                onChanged: (v) =>
+                                    setState(() => _enableBioOnSetup = v),
+                              ),
+                            ],
+                          ],
+                          if (_pinError != null) ...[
+                            const SizedBox(height: 10),
+                            Text(
+                              _pinError!,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                color: SwSupportColors.error,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 18),
+                          SizedBox(
+                            width: double.infinity,
+                            child: ElevatedButton.icon(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: SwBrandColors.primary,
+                                foregroundColor: const Color(0xFF05131E),
+                              ),
+                              onPressed: _hasPin
+                                  ? _unlockWithPin
+                                  : _setupPinAndUnlock,
+                              icon: const Icon(Icons.lock_open_rounded, size: 18),
+                              label: Text(
+                                _hasPin
+                                    ? 'Desbloquear'
+                                    : 'Definir PIN e Desbloquear',
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ),
+                          if (_hasPin &&
+                              _biometricAvailable &&
+                              _biometricEnabled) ...[
+                            const SizedBox(height: 10),
+                            SizedBox(
+                              width: double.infinity,
+                              child: OutlinedButton.icon(
+                                onPressed: _unlockWithBiometrics,
+                                icon: const Icon(Icons.fingerprint_rounded),
+                                label: const Text('Usar biometria'),
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
-                    ],
+                    ),
                   ),
-                ),
-              ),
-            )
-          : Column(
+                )
+              : Column(
               children: [
                 Padding(
                   padding: const EdgeInsets.fromLTRB(12, 6, 12, 2),
@@ -1605,6 +1984,35 @@ class _QuickSaveMangaButton extends ConsumerWidget {
               manga.id,
               title: manga.title,
             );
+            final hasProgress = existing != null &&
+                (existing.readChapterKeys.isNotEmpty ||
+                    existing.lastReadChapter.isNotEmpty);
+            if (hasProgress) {
+              final confirm = await showDialog<bool>(
+                context: context,
+                builder: (dCtx) => AlertDialog(
+                  title: Text('Remover "${manga.title}"?'),
+                  content: const Text(
+                    'Você já tem progresso de leitura salvo nesta obra.',
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(dCtx, false),
+                      child: const Text('CANCELAR'),
+                    ),
+                    ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: SwSupportColors.error,
+                        foregroundColor: SwNeutralColors.white,
+                      ),
+                      onPressed: () => Navigator.pop(dCtx, true),
+                      child: const Text('REMOVER'),
+                    ),
+                  ],
+                ),
+              );
+              if (confirm != true) return;
+            }
             await notifier.removeItem(
               existing?.id ?? '${manga.sourceId}:${manga.id}',
             );
@@ -1613,6 +2021,14 @@ class _QuickSaveMangaButton extends ConsumerWidget {
               ..showSnackBar(
                 SnackBar(
                   content: Text('"${manga.title}" removido da biblioteca'),
+                  duration: const Duration(seconds: 4),
+                  action: existing != null
+                      ? SnackBarAction(
+                          label: 'DESFAZER',
+                          textColor: SwBrandColors.primary,
+                          onPressed: () => notifier.restoreItem(existing),
+                        )
+                      : null,
                 ),
               );
           } else {

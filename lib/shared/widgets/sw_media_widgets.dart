@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:safe_watch/core/routes/app_route.dart';
 import 'package:safe_watch/core/theme/theme.dart';
+import 'package:safe_watch/core/utils/url_security.dart';
 import 'package:safe_watch/features/profile/controllers/custom_lists_controller.dart';
 import 'package:safe_watch/features/search/models/media_model.dart';
 import 'package:safe_watch/features/watched_list/controllers/watched_list_controller.dart';
@@ -917,6 +918,16 @@ Future<void> _showArtworkUrlDialog(
   );
   controller.dispose();
   if (result == null) return;
+  if (result.isNotEmpty && !isSafePublicHttpsUrl(result)) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Informe apenas uma URL HTTPS pública válida.'),
+        ),
+      );
+    }
+    return;
+  }
   final notifier = ref.read(watchedListControllerProvider.notifier);
   if (isPoster) {
     await notifier.setCustomArtwork(
