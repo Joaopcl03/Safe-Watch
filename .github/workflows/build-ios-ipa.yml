@@ -26,33 +26,41 @@ jobs:
         env:
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
         run: |
-          if [ -z "$TMDB_API_KEY" ]; then
+          CLEAN_TMDB="$(printf '%s' "$TMDB_API_KEY" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          if [ -z "$CLEAN_TMDB" ]; then
             echo "::error::Secret TMDB_API_KEY nao configurado em Settings -> Secrets and variables -> Actions."
             exit 1
           fi
+          case "$CLEAN_TMDB" in
+            *$'\n'*|*'{'*|*'}'*|*'"'*|*' '*)
+              echo "::error::Secret TMDB_API_KEY invalido: cole apenas o token puro (ex.: eyJ...), sem JSON, aspas, espacos ou quebras de linha."
+              exit 1
+              ;;
+          esac
 
       - name: Configure Google Sign-In in Info.plist
         env:
           IOS_GOOGLE_CLIENT_ID: ${{ secrets.IOS_GOOGLE_CLIENT_ID }}
         run: |
           PLIST="ios/Runner/Info.plist"
-          if [ -z "$IOS_GOOGLE_CLIENT_ID" ]; then
+          CLEAN_IOS_ID="$(printf '%s' "$IOS_GOOGLE_CLIENT_ID" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          if [ -z "$CLEAN_IOS_ID" ]; then
             echo "::warning::IOS_GOOGLE_CLIENT_ID vazio; build sera gerado sem login Google no iOS."
             exit 0
           fi
 
-          case "$IOS_GOOGLE_CLIENT_ID" in
+          case "$CLEAN_IOS_ID" in
             *.apps.googleusercontent.com) ;;
             *)
-              echo "::error::IOS_GOOGLE_CLIENT_ID invalido (deve terminar com .apps.googleusercontent.com)."
+              echo "::error::IOS_GOOGLE_CLIENT_ID invalido (deve terminar com .apps.googleusercontent.com, sem espacos ou quebras de linha)."
               exit 1
               ;;
           esac
 
-          REVERSED_CLIENT_ID="com.googleusercontent.apps.${IOS_GOOGLE_CLIENT_ID%.apps.googleusercontent.com}"
+          REVERSED_CLIENT_ID="com.googleusercontent.apps.${CLEAN_IOS_ID%.apps.googleusercontent.com}"
 
-          /usr/libexec/PlistBuddy -c "Set :GIDClientID $IOS_GOOGLE_CLIENT_ID" "$PLIST" 2>/dev/null \
-            || /usr/libexec/PlistBuddy -c "Add :GIDClientID string $IOS_GOOGLE_CLIENT_ID" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :GIDClientID $CLEAN_IOS_ID" "$PLIST" 2>/dev/null \
+            || /usr/libexec/PlistBuddy -c "Add :GIDClientID string $CLEAN_IOS_ID" "$PLIST"
 
           /usr/libexec/PlistBuddy -c "Delete :CFBundleURLTypes" "$PLIST" 2>/dev/null || true
           /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes array" "$PLIST"
@@ -76,9 +84,11 @@ jobs:
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
           IOS_GOOGLE_CLIENT_ID: ${{ secrets.IOS_GOOGLE_CLIENT_ID }}
         run: |
+          CLEAN_TMDB="$(printf '%s' "$TMDB_API_KEY" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          CLEAN_IOS_ID="$(printf '%s' "$IOS_GOOGLE_CLIENT_ID" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
           flutter build ios --release --no-codesign \
-            --dart-define=TMDB_API_KEY="$TMDB_API_KEY" \
-            --dart-define=IOS_GOOGLE_CLIENT_ID="$IOS_GOOGLE_CLIENT_ID"
+            --dart-define=TMDB_API_KEY="$CLEAN_TMDB" \
+            --dart-define=IOS_GOOGLE_CLIENT_ID="$CLEAN_IOS_ID"
 
       - name: Package unsigned IPA
         run: |
