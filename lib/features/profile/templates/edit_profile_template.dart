@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:safe_watch/core/theme/theme.dart';
+import 'package:safe_watch/core/utils/url_security.dart';
 import 'package:safe_watch/features/profile/controllers/user_profile_controller.dart';
 import 'package:safe_watch/features/profile/models/user_profile_model.dart';
 
@@ -50,6 +51,18 @@ class _EditProfileTemplateState extends ConsumerState<EditProfileTemplate> {
   }
 
   Future<void> _save(UserProfileModel current) async {
+    final avatar = _avatarCtrl.text.trim();
+    final cover = _coverCtrl.text.trim();
+    if ((avatar.isNotEmpty && !isSafePublicHttpsUrl(avatar)) ||
+        (cover.isNotEmpty && !isSafePublicHttpsUrl(cover))) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Informe apenas URLs HTTPS públicas válidas para as imagens.'),
+        ),
+      );
+      return;
+    }
+
     final updated = current.copyWith(
       displayName: _nameCtrl.text.trim().isNotEmpty
           ? _nameCtrl.text.trim()
@@ -57,8 +70,8 @@ class _EditProfileTemplateState extends ConsumerState<EditProfileTemplate> {
       birthYear: int.tryParse(_birthYearCtrl.text.trim()) ?? current.birthYear,
       gender: _genderCtrl.text.trim(),
       country: _countryCtrl.text.trim(),
-      avatarUrl: _avatarCtrl.text.trim(),
-      coverUrl: _coverCtrl.text.trim(),
+      avatarUrl: avatar,
+      coverUrl: cover,
     );
     await ref.read(userProfileControllerProvider.notifier).updateProfile(updated);
     if (mounted) {

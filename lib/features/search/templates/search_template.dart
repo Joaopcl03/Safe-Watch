@@ -231,21 +231,29 @@ class _Feed extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final provider = trendingMediaProvider(type);
     final state = ref.watch(provider);
+    final watchedItems =
+        ref.watch(watchedListControllerProvider).valueOrNull ?? const [];
 
     return state.when(
       loading: () => const Center(child: CircularProgressIndicator()),
       error: (error, _) => SwErrorState(error: error, onRetry: () => ref.invalidate(provider)),
       data: (items) {
-        if (items.isEmpty) {
-          return const SwEmptyState(icon: Icons.explore_outlined, message: 'Nada por aqui ainda.');
+        final filtered = swFilterOutAddedMedia(items, watchedItems);
+        if (filtered.isEmpty) {
+          return SwEmptyState(
+            icon: Icons.check_circle_outline,
+            message: items.isEmpty
+                ? 'Nada por aqui ainda.'
+                : 'Você já adicionou todos os destaques desta aba.',
+          );
         }
         return RefreshIndicator(
           color: SwBrandColors.primary,
           onRefresh: () => ref.refresh(provider.future),
           child: ListView.builder(
             padding: const EdgeInsets.only(bottom: SwSpacing.lg),
-            itemCount: items.length,
-            itemBuilder: (context, index) => _FeedCard(media: items[index]),
+            itemCount: filtered.length,
+            itemBuilder: (context, index) => _FeedCard(media: filtered[index]),
           ),
         );
       },
@@ -439,42 +447,66 @@ class _Shelf extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(provider);
+    final watchedItems =
+        ref.watch(watchedListControllerProvider).valueOrNull ?? const [];
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SwSectionHeader(title: title),
-        SizedBox(
-          height: 170,
-          child: state.when(
-            loading: () => const Center(child: CircularProgressIndicator()),
-            error: (_, __) => Center(
+    return state.when(
+      loading: () => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SwSectionHeader(title: title),
+          const SizedBox(
+            height: 170,
+            child: Center(child: CircularProgressIndicator()),
+          ),
+        ],
+      ),
+      error: (_, __) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SwSectionHeader(title: title),
+          SizedBox(
+            height: 170,
+            child: Center(
               child: TextButton(
                 onPressed: () => ref.invalidate(provider),
                 child: const Text('Tentar novamente'),
               ),
             ),
-            data: (items) => ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: SwSpacing.md),
-              itemCount: items.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 6),
-              itemBuilder: (context, index) {
-                final media = items[index];
-                return SizedBox(
-                  width: 113,
-                  child: SwPosterTile(
-                    imageUrl: media.fullPosterUrl,
-                    semanticLabel: media.title,
-                    borderRadius: 4,
-                    onTap: () => openMediaDetail(context, media),
-                  ),
-                );
-              },
-            ),
           ),
-        ),
-      ],
+        ],
+      ),
+      data: (items) {
+        final filtered = swFilterOutAddedMedia(items, watchedItems);
+        if (filtered.isEmpty) return const SizedBox.shrink();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SwSectionHeader(title: title),
+            SizedBox(
+              height: 170,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: SwSpacing.md),
+                itemCount: filtered.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 6),
+                itemBuilder: (context, index) {
+                  final media = filtered[index];
+                  return SizedBox(
+                    width: 113,
+                    child: SwPosterTile(
+                      imageUrl: media.fullPosterUrl,
+                      semanticLabel: media.title,
+                      borderRadius: 4,
+                      onTap: () => openMediaDetail(context, media),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }
@@ -599,6 +631,22 @@ class _SearchResultRow extends ConsumerWidget {
 // ============================================================================
 // Helpers
 // ============================================================================
+
+/// Remove mídias que já estão na biblioteca do usuário (evita banners
+/// repetidos no Explorar).
+List<MediaModel> swFilterOutAddedMedia(
+  List<MediaModel> candidates,
+  List<WatchedItemModel> library,
+) {
+  if (library.isEmpty) return candidates;
+  return candidates
+      .where(
+        (m) => !library.any(
+          (i) => i.mediaId == m.id && i.mediaType == m.mediaType,
+        ),
+      )
+      .toList();
+}
 
 /// Busca a mídia na biblioteca do usuário (ou `null` se não estiver).
 WatchedItemModel? _findInList(WidgetRef ref, MediaModel media) {

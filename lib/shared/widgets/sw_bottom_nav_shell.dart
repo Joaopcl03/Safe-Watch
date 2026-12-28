@@ -27,6 +27,7 @@ class SwBottomNavShell extends StatelessWidget {
   static const _items = <_NavItem>[
     _NavItem(icon: Icons.tv_outlined, label: 'Séries'),
     _NavItem(icon: Icons.movie_creation_outlined, label: 'Filmes'),
+    _NavItem(icon: Icons.menu_book_outlined, label: 'Leitura'),
     _NavItem(icon: Icons.search, label: 'Explorar'),
     _NavItem(icon: Icons.person_outline, label: 'Perfil'),
   ];
@@ -109,13 +110,15 @@ class _NavButton extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(item.icon, color: color, size: 30),
+            Icon(item.icon, color: color, size: 26),
             const SizedBox(height: 2),
             Text(
               item.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 color: color,
-                fontSize: 11,
+                fontSize: 10.5,
                 fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
               ),
             ),

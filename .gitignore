@@ -50,6 +50,11 @@ app.*.map.json
 # Local dart-define secrets
 .env.local.json
 
+# Android release signing
+android/key.properties
+*.jks
+*.keystore
+
 # Personal TV Time backup & built APKs
 backup_pessoal/
 *.apk

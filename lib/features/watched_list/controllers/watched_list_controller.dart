@@ -625,6 +625,11 @@ class WatchedListController extends AsyncNotifier<List<WatchedItemModel>> {
     await _refreshState(triggerDriveSync: false);
   }
 
+  Future<void> importMergedBackupJson(String jsonString) async {
+    await _localRepository.importMergedBackupJson(jsonString);
+    await _refreshState(triggerDriveSync: false);
+  }
+
   Future<void> updateProgress({
     required String id,
     required int season,

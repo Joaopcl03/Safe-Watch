@@ -1,7 +1,10 @@
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:google_sign_in/google_sign_in.dart';
+import 'package:safe_watch/core/config/env_config.dart';
 
 /// Informações de um arquivo de backup encontrado no Google Drive (`appDataFolder`).
 class DriveBackupMetadata {
@@ -22,8 +25,14 @@ class GoogleDriveSyncService {
   GoogleDriveSyncService({
     GoogleSignIn? googleSignIn,
     Dio? dio,
-  })  : _googleSignIn = googleSignIn ??
+  })  : _hasCustomGoogleSignIn = googleSignIn != null,
+        _googleSignIn = googleSignIn ??
             GoogleSignIn(
+              clientId: (!kIsWeb &&
+                      defaultTargetPlatform == TargetPlatform.iOS &&
+                      EnvConfig.iosGoogleClientId.isNotEmpty)
+                  ? EnvConfig.iosGoogleClientId
+                  : null,
               scopes: const [
                 'email',
                 'https://www.googleapis.com/auth/drive.appdata',
@@ -39,15 +48,29 @@ class GoogleDriveSyncService {
 
   static const String backupFileName = 'safewatch_backup.json';
 
+  final bool _hasCustomGoogleSignIn;
   final GoogleSignIn _googleSignIn;
   final Dio _dio;
 
+  bool get _isMissingIosClientId =>
+      !_hasCustomGoogleSignIn &&
+      !kIsWeb &&
+      defaultTargetPlatform == TargetPlatform.iOS &&
+      EnvConfig.iosGoogleClientId.isEmpty;
+
   GoogleSignInAccount? get currentUser => _googleSignIn.currentUser;
 
-  Future<GoogleSignInAccount?> signInSilently() =>
-      _googleSignIn.signInSilently();
+  Future<GoogleSignInAccount?> signInSilently() async {
+    if (_isMissingIosClientId) return null;
+    return _googleSignIn.signInSilently();
+  }
 
-  Future<GoogleSignInAccount?> signIn() => _googleSignIn.signIn();
+  Future<GoogleSignInAccount?> signIn() async {
+    if (_isMissingIosClientId) {
+      throw StateError('IOS_GOOGLE_CLIENT_ID_MISSING');
+    }
+    return _googleSignIn.signIn();
+  }
 
   Future<void> signOut() async {
     await _googleSignIn.signOut();

@@ -1,102 +1,165 @@
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:crypto/crypto.dart';
 import 'package:safe_watch/core/api/api_config.dart';
 import 'package:safe_watch/core/api/clients/trakt_client.dart';
+import 'package:safe_watch/core/services/secure_storage_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 // ============================================================================
-// Safe Watch — Trakt OAuth 2.0 Service
-// ============================================================================
-// Gerencia o fluxo completo de autenticação OAuth 2.0 do Trakt.tv.
-//
-// Fluxo:
-// 1. Abre URL de autorização no browser
-// 2. Usuário autoriza → callback com code
-// 3. Troca code por access_token + refresh_token
-// 4. Persiste tokens em SharedPreferences
-// 5. Auto-refresh quando token expirar (3 meses)
+// Safe Watch — Trakt OAuth 2.0 Service (PKCE + CSRF state + SecureStorage)
 // ============================================================================
 
-/// Serviço de autenticação OAuth 2.0 do Trakt.tv.
-///
-/// Gerencia login, logout, persistência e refresh de tokens.
+/// Serviço de autenticação OAuth 2.0 do Trakt.tv com PKCE (S256), validação
+/// de `state` anti-CSRF e armazenamento criptografado via [SecureStorageService].
 class TraktAuthService {
-  TraktAuthService({required TraktClient traktClient})
-      : _traktClient = traktClient;
+  TraktAuthService({
+    required TraktClient traktClient,
+    SecureStorageService? secureStorage,
+  })  : _traktClient = traktClient,
+        _secureStorage = secureStorage ?? SecureStorageService.instance;
 
   final TraktClient _traktClient;
+  final SecureStorageService _secureStorage;
 
-  // Keys para SharedPreferences.
   static const _keyAccessToken = 'trakt_access_token';
   static const _keyRefreshToken = 'trakt_refresh_token';
   static const _keyExpiresAt = 'trakt_expires_at';
+  static const _keyOauthState = 'trakt_oauth_state';
+  static const _keyPkceVerifier = 'trakt_pkce_verifier';
 
-  /// Abre o browser para o usuário autorizar o app.
-  ///
-  /// Após autorização, o Trakt redireciona para o redirect URI
-  /// com um `code` que deve ser passado para [handleAuthCallback].
+  static String _randomUrlSafeToken([int byteLength = 32]) {
+    final rng = Random.secure();
+    final bytes = List<int>.generate(byteLength, (_) => rng.nextInt(256));
+    return base64UrlEncode(bytes).replaceAll('=', '');
+  }
+
+  static String _computeCodeChallenge(String verifier) {
+    final digest = sha256.convert(ascii.encode(verifier));
+    return base64UrlEncode(digest.bytes).replaceAll('=', '');
+  }
+
+  static bool _constantTimeEquals(String a, String b) {
+    final ab = utf8.encode(a);
+    final bb = utf8.encode(b);
+    if (ab.length != bb.length) return false;
+    var diff = 0;
+    for (var i = 0; i < ab.length; i++) {
+      diff |= ab[i] ^ bb[i];
+    }
+    return diff == 0;
+  }
+
+  Future<void> _migrateLegacyPrefsIfNeeded() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await _secureStorage.migrateFromSharedPreferences(
+        prefs,
+        _keyAccessToken,
+        _keyAccessToken,
+      );
+      await _secureStorage.migrateFromSharedPreferences(
+        prefs,
+        _keyRefreshToken,
+        _keyRefreshToken,
+      );
+      final legacyExp = prefs.getInt(_keyExpiresAt);
+      if (legacyExp != null) {
+        await _secureStorage.write(_keyExpiresAt, legacyExp.toString());
+        await prefs.remove(_keyExpiresAt);
+      }
+    } catch (_) {
+      // Ignora caso SharedPreferences não esteja disponível.
+    }
+  }
+
+  /// Abre o browser para o usuário autorizar o app usando PKCE + state anti-CSRF.
   Future<bool> startAuthFlow() async {
-    final url = Uri.parse(ApiConfig.traktAuthUrl);
+    final state = _randomUrlSafeToken(32);
+    final verifier = _randomUrlSafeToken(32);
+    final challenge = _computeCodeChallenge(verifier);
+
+    await _secureStorage.write(_keyOauthState, state);
+    await _secureStorage.write(_keyPkceVerifier, verifier);
+
+    final url = Uri.parse(
+      ApiConfig.buildTraktAuthUrl(
+        state: state,
+        codeChallenge: challenge,
+      ),
+    );
     if (await canLaunchUrl(url)) {
       return launchUrl(url, mode: LaunchMode.externalApplication);
     }
     return false;
   }
 
-  /// Processa o callback OAuth e troca o code por tokens.
-  ///
-  /// [code]: código de autorização recebido no redirect URI.
-  /// Retorna true se a autenticação foi bem-sucedida.
-  Future<bool> handleAuthCallback(String code) async {
+  /// Processa o callback OAuth validando `state` (anti-CSRF) e trocando o
+  /// `code` usando o `code_verifier` PKCE armazenado.
+  Future<bool> handleAuthCallback(String code, {String? state}) async {
+    final expectedState = await _secureStorage.read(_keyOauthState);
+    final verifier = await _secureStorage.read(_keyPkceVerifier);
+    // Descarta imediatamente após leitura (uso único).
+    await _secureStorage.delete(_keyOauthState);
+    await _secureStorage.delete(_keyPkceVerifier);
+
+    if (state == null ||
+        state.isEmpty ||
+        expectedState == null ||
+        expectedState.isEmpty ||
+        !_constantTimeEquals(state, expectedState)) {
+      return false;
+    }
+
     try {
-      final tokenData = await _traktClient.exchangeCodeForToken(code);
+      final tokenData = await _traktClient.exchangeCodeForToken(
+        code,
+        codeVerifier: verifier,
+      );
       await _persistTokens(tokenData);
       _traktClient.updateAccessToken(tokenData['access_token'] as String);
       return true;
-    } catch (e) {
+    } catch (_) {
       return false;
     }
   }
 
   /// Verifica se o usuário está autenticado no Trakt.
-  ///
-  /// Tenta restaurar tokens persistidos e verifica validade.
   Future<bool> isAuthenticated() async {
-    final prefs = await SharedPreferences.getInstance();
-    final accessToken = prefs.getString(_keyAccessToken);
-    final expiresAt = prefs.getInt(_keyExpiresAt);
+    await _migrateLegacyPrefsIfNeeded();
+    final accessToken = await _secureStorage.read(_keyAccessToken);
+    final expiresAtStr = await _secureStorage.read(_keyExpiresAt);
+    final expiresAt = expiresAtStr != null ? int.tryParse(expiresAtStr) : null;
 
     if (accessToken == null || accessToken.isEmpty) return false;
 
-    // Verificar expiração.
     if (expiresAt != null) {
       final expiryDate = DateTime.fromMillisecondsSinceEpoch(expiresAt * 1000);
       if (DateTime.now().isAfter(expiryDate)) {
-        // Token expirado, tentar refresh.
         return _tryRefreshToken();
       }
     }
 
-    // Token válido, atualizar no client.
     _traktClient.updateAccessToken(accessToken);
     return true;
   }
 
   /// Restaura o access token persistido no client.
-  ///
-  /// Chamado no startup do app para restaurar a sessão.
   Future<String?> restoreSession() async {
-    final prefs = await SharedPreferences.getInstance();
-    final accessToken = prefs.getString(_keyAccessToken);
+    await _migrateLegacyPrefsIfNeeded();
+    final accessToken = await _secureStorage.read(_keyAccessToken);
 
     if (accessToken != null && accessToken.isNotEmpty) {
-      // Verificar se precisa de refresh.
-      final expiresAt = prefs.getInt(_keyExpiresAt);
+      final expiresAtStr = await _secureStorage.read(_keyExpiresAt);
+      final expiresAt = expiresAtStr != null ? int.tryParse(expiresAtStr) : null;
       if (expiresAt != null) {
         final expiryDate = DateTime.fromMillisecondsSinceEpoch(expiresAt * 1000);
-        // Refresh se falta menos de 7 dias para expirar.
-        if (DateTime.now().isAfter(expiryDate.subtract(const Duration(days: 7)))) {
+        if (DateTime.now()
+            .isAfter(expiryDate.subtract(const Duration(days: 7)))) {
           await _tryRefreshToken();
-          return prefs.getString(_keyAccessToken);
+          return _secureStorage.read(_keyAccessToken);
         }
       }
       _traktClient.updateAccessToken(accessToken);
@@ -105,28 +168,22 @@ class TraktAuthService {
     return null;
   }
 
-  /// Realiza logout: revoga token e limpa persistência.
+  /// Realiza logout: revoga token e limpa persistência segura.
   Future<void> logout() async {
-    final prefs = await SharedPreferences.getInstance();
-    final accessToken = prefs.getString(_keyAccessToken);
+    final accessToken = await _secureStorage.read(_keyAccessToken);
 
     if (accessToken != null && accessToken.isNotEmpty) {
       try {
         await _traktClient.revokeToken(accessToken);
-      } catch (_) {
-        // Ignora erro na revogação (token pode já estar expirado).
-      }
+      } catch (_) {}
     }
 
     await _clearTokens();
     _traktClient.updateAccessToken('');
   }
 
-  /// Tenta renovar o access token usando o refresh token.
   Future<bool> _tryRefreshToken() async {
-    final prefs = await SharedPreferences.getInstance();
-    final refreshToken = prefs.getString(_keyRefreshToken);
-
+    final refreshToken = await _secureStorage.read(_keyRefreshToken);
     if (refreshToken == null || refreshToken.isEmpty) return false;
 
     try {
@@ -134,30 +191,31 @@ class TraktAuthService {
       await _persistTokens(tokenData);
       _traktClient.updateAccessToken(tokenData['access_token'] as String);
       return true;
-    } catch (e) {
-      // Refresh falhou, limpar tokens.
+    } catch (_) {
       await _clearTokens();
       return false;
     }
   }
 
-  /// Persiste tokens no SharedPreferences.
   Future<void> _persistTokens(Map<String, dynamic> tokenData) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_keyAccessToken, tokenData['access_token'] as String);
-    await prefs.setString(_keyRefreshToken, tokenData['refresh_token'] as String);
-
-    // Calcular timestamp de expiração.
+    await _secureStorage.write(
+      _keyAccessToken,
+      tokenData['access_token'] as String,
+    );
+    await _secureStorage.write(
+      _keyRefreshToken,
+      tokenData['refresh_token'] as String,
+    );
     final createdAt = tokenData['created_at'] as int;
     final expiresIn = tokenData['expires_in'] as int;
-    await prefs.setInt(_keyExpiresAt, createdAt + expiresIn);
+    await _secureStorage.write(_keyExpiresAt, (createdAt + expiresIn).toString());
   }
 
-  /// Limpa tokens persistidos.
   Future<void> _clearTokens() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_keyAccessToken);
-    await prefs.remove(_keyRefreshToken);
-    await prefs.remove(_keyExpiresAt);
+    await _secureStorage.delete(_keyAccessToken);
+    await _secureStorage.delete(_keyRefreshToken);
+    await _secureStorage.delete(_keyExpiresAt);
+    await _secureStorage.delete(_keyOauthState);
+    await _secureStorage.delete(_keyPkceVerifier);
   }
 }

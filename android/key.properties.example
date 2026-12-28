@@ -1,0 +1,11 @@
+# Copie este arquivo para android/key.properties e preencha com sua keystore real.
+# Nunca faça commit de android/key.properties ou do arquivo .jks/.keystore.
+#
+# Para gerar uma keystore de release:
+#   keytool -genkey -v -keystore android/app/upload-keystore.jks \
+#     -keyalg RSA -keysize 2048 -validity 10000 -alias upload
+
+storePassword=SUA_SENHA_DA_KEYSTORE
+keyPassword=SUA_SENHA_DA_CHAVE
+keyAlias=upload
+storeFile=upload-keystore.jks

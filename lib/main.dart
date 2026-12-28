@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:safe_watch/core/api/api_config.dart';
 import 'package:safe_watch/core/routes/app_route.dart';
+import 'package:safe_watch/core/services/secure_storage_service.dart';
 import 'package:safe_watch/core/theme/theme.dart';
 import 'package:safe_watch/features/profile/controllers/google_drive_sync_controller.dart';
 import 'package:safe_watch/features/watched_list/repositories/watched_list_repository.dart';
@@ -16,7 +17,10 @@ Future<void> main() async {
   String initialLocation = SwRoutes.login;
   try {
     final prefs = await SharedPreferences.getInstance();
-    final savedKey = prefs.getString(kPrefsTmdbApiKey);
+    await SecureStorageService.instance
+        .clearStaleKeychainOnFreshIosInstall(prefs);
+    final savedKey = await SecureStorageService.instance
+        .migrateFromSharedPreferences(prefs, kPrefsTmdbApiKey, kPrefsTmdbApiKey);
     if (savedKey != null && savedKey.trim().isNotEmpty) {
       ApiConfig.runtimeTmdbApiKey = savedKey.trim();
     }

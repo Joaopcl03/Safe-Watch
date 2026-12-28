@@ -102,12 +102,12 @@ class RatingsSummary {
       };
 }
 
-/// Perfil local do usuário (carregado do seed TV Time e editável na UI).
+/// Perfil local do usuário (editável na UI e sincronizado no Google Drive).
 class UserProfileModel {
   const UserProfileModel({
-    this.displayName = 'João Pedro',
-    this.birthYear = 1995,
-    this.gender = 'Homem',
+    this.displayName = 'Visitante',
+    this.birthYear = 2000,
+    this.gender = '',
     this.country = 'Brasil',
     this.avatarUrl = '',
     this.coverUrl = '',
@@ -121,9 +121,9 @@ class UserProfileModel {
 
   factory UserProfileModel.fromJson(Map<String, dynamic> json) {
     return UserProfileModel(
-      displayName: (json['displayName'] ?? 'João Pedro') as String,
-      birthYear: (json['birthYear'] as num?)?.toInt() ?? 1995,
-      gender: (json['gender'] ?? 'Homem') as String,
+      displayName: (json['displayName'] ?? 'Visitante') as String,
+      birthYear: (json['birthYear'] as num?)?.toInt() ?? 2000,
+      gender: (json['gender'] ?? '') as String,
       country: (json['country'] ?? 'Brasil') as String,
       avatarUrl: (json['avatarUrl'] ?? '') as String,
       coverUrl: (json['coverUrl'] ?? '') as String,

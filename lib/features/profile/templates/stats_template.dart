@@ -4,10 +4,12 @@ import 'package:safe_watch/core/theme/theme.dart';
 import 'package:safe_watch/features/profile/controllers/user_profile_controller.dart';
 import 'package:safe_watch/features/profile/models/stats_calculator.dart';
 import 'package:safe_watch/features/profile/models/user_profile_model.dart';
+import 'package:safe_watch/features/reading/controllers/reading_library_controller.dart';
 import 'package:safe_watch/features/watched_list/controllers/watched_list_controller.dart';
+import 'package:safe_watch/shared/widgets/sw_media_widgets.dart';
 
 // ============================================================================
-// Safe Watch — Estatísticas (screenshots #14–#30)
+// Safe Watch — Estatísticas (SÉRIES, FILMES e LEITURA)
 // ============================================================================
 
 class StatsTemplate extends ConsumerWidget {
@@ -19,10 +21,16 @@ class StatsTemplate extends ConsumerWidget {
         ref.watch(userProfileControllerProvider).valueOrNull ?? const UserProfileModel();
     final items =
         ref.watch(watchedListControllerProvider).valueOrNull ?? const [];
-    final stats = StatsCalculator.compute(items: items, profile: profile);
+    final readingItems =
+        ref.watch(readingLibraryControllerProvider).valueOrNull ?? const [];
+    final stats = StatsCalculator.compute(
+      items: items,
+      profile: profile,
+      readingItems: readingItems,
+    );
 
     return DefaultTabController(
-      length: 2,
+      length: 3,
       child: Scaffold(
         appBar: AppBar(
           leading: IconButton(
@@ -35,13 +43,15 @@ class StatsTemplate extends ConsumerWidget {
             tabs: [
               Tab(text: 'SÉRIES'),
               Tab(text: 'FILMES'),
+              Tab(text: 'LEITURA'),
             ],
           ),
         ),
         body: TabBarView(
           children: [
-            _SeriesStatsTab(stats: stats, profile: profile),
-            _MoviesStatsTab(stats: stats, profile: profile),
+            _SeriesStatsTab(stats: stats),
+            _MoviesStatsTab(stats: stats),
+            _ReadingStatsTab(reading: stats.reading),
           ],
         ),
       ),
@@ -50,16 +60,14 @@ class StatsTemplate extends ConsumerWidget {
 }
 
 class _SeriesStatsTab extends StatelessWidget {
-  const _SeriesStatsTab({required this.stats, required this.profile});
+  const _SeriesStatsTab({required this.stats});
 
   final SafeWatchStats stats;
-  final UserProfileModel profile;
 
   @override
   Widget build(BuildContext context) {
     final (months, days, hours) =
         StatsCalculator.splitDuration(stats.tvTotalMinutes);
-    final ratings = profile.ratingsSummary;
     final catchUpStr = stats.tvCatchUpDate != null
         ? '${stats.tvCatchUpDate!.year}-'
             '${stats.tvCatchUpDate!.month.toString().padLeft(2, '0')}-'
@@ -220,48 +228,6 @@ class _SeriesStatsTab extends StatelessWidget {
             ),
           ),
         _StatsPanel(
-          title: 'Avaliações votadas',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('${ratings.tvRatingsCount}', style: _bigNumberStyle),
-              const SizedBox(height: 4),
-              Text('EM ${ratings.ratedTvShowsCount} SÉRIES', style: _subStyle),
-            ],
-          ),
-        ),
-        if (ratings.topEmotions.isNotEmpty)
-          _StatsPanel(
-            title: 'Avaliação mais votada por série',
-            child: Column(
-              children: [
-                for (final e in ratings.topEmotions.take(5))
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 5),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            e.seriesName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 14),
-                          ),
-                        ),
-                        Text(
-                          '${e.emotion} (x${e.count})',
-                          style: const TextStyle(
-                            color: SwNeutralColors.gray300,
-                            fontSize: 14,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        _StatsPanel(
           title: 'Episódios restantes',
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -281,8 +247,10 @@ class _SeriesStatsTab extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                '${stats.tvWeeklyPace.toStringAsFixed(2)} episódios/semana',
-                style: _bigNumberStyle.copyWith(fontSize: 26),
+                stats.tvWeeklyPace > 0
+                    ? '${stats.tvWeeklyPace.toStringAsFixed(2)} episódios/semana'
+                    : 'Sem atividade recente',
+                style: _bigNumberStyle.copyWith(fontSize: 24),
               ),
               const SizedBox(height: 4),
               const Text(
@@ -310,66 +278,21 @@ class _SeriesStatsTab extends StatelessWidget {
           title: 'Quando você vai alcançar seus episódios',
           child: Text(catchUpStr, style: _bigNumberStyle),
         ),
-        _StatsPanel(
-          title: 'Emblemas conquistados',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('${profile.badges.length}', style: _bigNumberStyle),
-              const SizedBox(height: 10),
-              if (profile.badges.isEmpty)
-                const Text(
-                  'Continue assistindo para desbloquear emblemas!',
-                  style: TextStyle(color: SwNeutralColors.gray500),
-                )
-              else
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final b in profile.badges.take(12))
-                      Chip(
-                        avatar: const Icon(
-                          Icons.workspace_premium,
-                          color: SwBrandColors.primary,
-                          size: 18,
-                        ),
-                        label: Text(
-                          _prettyBadgeName(b),
-                          style: const TextStyle(fontSize: 11),
-                        ),
-                        backgroundColor: SwSurfaceColors.card,
-                      ),
-                  ],
-                ),
-            ],
-          ),
-        ),
         const SizedBox(height: SwSpacing.xl),
       ],
     );
   }
-
-  static String _prettyBadgeName(String raw) {
-    final parts = raw.split('-');
-    if (parts.length >= 2 && int.tryParse(parts.first) != null) {
-      return parts.sublist(1).join(' ');
-    }
-    return raw.replaceAll('-', ' ');
-  }
 }
 
 class _MoviesStatsTab extends StatelessWidget {
-  const _MoviesStatsTab({required this.stats, required this.profile});
+  const _MoviesStatsTab({required this.stats});
 
   final SafeWatchStats stats;
-  final UserProfileModel profile;
 
   @override
   Widget build(BuildContext context) {
     final (months, days, hours) =
         StatsCalculator.splitDuration(stats.movieTotalMinutes);
-    final ratings = profile.ratingsSummary;
     final catchUpStr = stats.movieCatchUpDate != null
         ? '${stats.movieCatchUpDate!.year}-'
             '${stats.movieCatchUpDate!.month.toString().padLeft(2, '0')}-'
@@ -443,21 +366,6 @@ class _MoviesStatsTab extends StatelessWidget {
             ),
           ),
         _StatsPanel(
-          title: 'Avaliações votadas',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('${ratings.movieRatingsCount}', style: _bigNumberStyle),
-              const SizedBox(height: 4),
-              Text('EM ${ratings.ratedMoviesCount} FILMES', style: _subStyle),
-            ],
-          ),
-        ),
-        _StatsPanel(
-          title: 'Votos em personagens',
-          child: Text('${ratings.characterVotesCount}', style: _bigNumberStyle),
-        ),
-        _StatsPanel(
           title: 'Filmes restantes',
           child: Text(
             StatsCalculator.formatNumber(stats.movieRemainingCount),
@@ -467,7 +375,9 @@ class _MoviesStatsTab extends StatelessWidget {
         _StatsPanel(
           title: 'Com que velocidade você está alcançando...',
           child: Text(
-            '${stats.movieWeeklyPace.toStringAsFixed(2)} filmes/semana',
+            stats.movieWeeklyPace > 0
+                ? '${stats.movieWeeklyPace.toStringAsFixed(2)} filmes/semana'
+                : 'Sem atividade recente',
             style: _bigNumberStyle.copyWith(fontSize: 24),
           ),
         ),
@@ -489,6 +399,101 @@ class _MoviesStatsTab extends StatelessWidget {
           title: 'Quando você vai alcançar seus filmes',
           child: Text(catchUpStr, style: _bigNumberStyle),
         ),
+        const SizedBox(height: SwSpacing.xl),
+      ],
+    );
+  }
+}
+
+class _ReadingStatsTab extends StatelessWidget {
+  const _ReadingStatsTab({required this.reading});
+
+  final ReadingStats reading;
+
+  @override
+  Widget build(BuildContext context) {
+    if (reading.totalWorks == 0) {
+      return const SwEmptyState(
+        icon: Icons.menu_book_outlined,
+        message: 'Nenhuma obra na sua biblioteca de leitura ainda.',
+      );
+    }
+
+    return ListView(
+      padding: const EdgeInsets.all(SwSpacing.sm),
+      children: [
+        _StatsPanel(
+          title: 'Capítulos lidos',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                StatsCalculator.formatNumber(reading.totalChaptersRead),
+                style: _bigNumberStyle,
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'EM ${reading.totalWorks} OBRAS (${reading.favoritesCount} FAVORITAS)',
+                style: _subStyle,
+              ),
+            ],
+          ),
+        ),
+        _StatsPanel(
+          title: 'Idiomas disponíveis',
+          child: _RankingTable(
+            leftHeader: 'IDIOMA',
+            rightHeader: 'OBRAS',
+            entries: [
+              RankingEntry(label: 'Em Português (PT-BR)', count: reading.ptBrCount),
+              RankingEntry(label: 'Outros idiomas', count: reading.otherLangCount),
+            ],
+          ),
+        ),
+        _StatsPanel(
+          title: 'Status de leitura',
+          child: _RankingTable(
+            leftHeader: 'STATUS',
+            rightHeader: 'OBRAS',
+            entries: [
+              RankingEntry(label: 'Lendo', count: reading.readingCount),
+              RankingEntry(label: 'Quero ler', count: reading.planToReadCount),
+              RankingEntry(label: 'Concluído', count: reading.completedCount),
+              RankingEntry(label: 'Pausado', count: reading.onHoldCount),
+              RankingEntry(label: 'Dropado', count: reading.droppedCount),
+            ].where((e) => e.count > 0).toList(),
+          ),
+        ),
+        _StatsPanel(
+          title: 'Tipos de obra',
+          child: _RankingTable(
+            leftHeader: 'TIPO',
+            rightHeader: 'OBRAS',
+            entries: [
+              RankingEntry(label: 'Manhwa (KR)', count: reading.manhwaCount),
+              RankingEntry(label: 'Mangá (JP)', count: reading.mangaCount),
+              RankingEntry(label: 'Manhua (CN)', count: reading.manhuaCount),
+            ].where((e) => e.count > 0).toList(),
+          ),
+        ),
+        if (reading.topGenres.isNotEmpty)
+          _StatsPanel(
+            title: 'Principais gêneros de leitura',
+            child: _RankingTable(
+              leftHeader: 'GÊNERO',
+              rightHeader: 'OBRAS',
+              entries: reading.topGenres,
+            ),
+          ),
+        if (reading.topSources.isNotEmpty)
+          _StatsPanel(
+            title: 'Principais fontes',
+            child: _RankingTable(
+              leftHeader: 'FONTE',
+              rightHeader: 'OBRAS',
+              entries: reading.topSources,
+            ),
+          ),
         const SizedBox(height: SwSpacing.xl),
       ],
     );

@@ -1,5 +1,6 @@
 import 'dart:developer' as developer;
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
 
 // ============================================================================
 // Safe Watch — API Interceptors
@@ -26,10 +27,12 @@ class RateLimitInterceptor extends Interceptor {
       final retryCount = err.requestOptions.extra['retryCount'] as int? ?? 0;
 
       if (retryCount < maxRetries) {
-        developer.log(
-          'Rate limited. Retrying after ${retryAfter}s (attempt ${retryCount + 1}/$maxRetries)',
-          name: 'RateLimitInterceptor',
-        );
+        if (kDebugMode) {
+          developer.log(
+            'Rate limited. Retrying after ${retryAfter}s (attempt ${retryCount + 1}/$maxRetries)',
+            name: 'RateLimitInterceptor',
+          );
+        }
 
         await Future<void>.delayed(Duration(seconds: retryAfter));
 
@@ -63,33 +66,61 @@ class RateLimitInterceptor extends Interceptor {
 /// Interceptor de logging para debug.
 ///
 /// Loga requests, responses e erros no console de desenvolvimento.
-/// Ativo apenas em modo debug.
+/// Ativo apenas em modo debug e mascara query parameters sensíveis.
 class LoggingInterceptor extends Interceptor {
+  static const Set<String> _sensitiveKeys = {
+    'apikey',
+    'api_key',
+    'token',
+    'access_token',
+    'refresh_token',
+    'client_secret',
+    'key',
+    'secret',
+  };
+
+  static String _sanitizeUri(Uri uri) {
+    if (uri.queryParameters.isEmpty) return uri.toString();
+    final redacted = <String, String>{};
+    uri.queryParameters.forEach((key, value) {
+      redacted[key] = _sensitiveKeys.contains(key.toLowerCase())
+          ? 'REDACTED'
+          : value;
+    });
+    return uri.replace(queryParameters: redacted).toString();
+  }
+
   @override
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
-    developer.log(
-      '→ ${options.method} ${options.uri}',
-      name: 'HTTP',
-    );
+    if (kDebugMode) {
+      developer.log(
+        '→ ${options.method} ${_sanitizeUri(options.uri)}',
+        name: 'HTTP',
+      );
+    }
     handler.next(options);
   }
 
   @override
   void onResponse(Response response, ResponseInterceptorHandler handler) {
-    developer.log(
-      '← ${response.statusCode} ${response.requestOptions.uri}',
-      name: 'HTTP',
-    );
+    if (kDebugMode) {
+      developer.log(
+        '← ${response.statusCode} ${_sanitizeUri(response.requestOptions.uri)}',
+        name: 'HTTP',
+      );
+    }
     handler.next(response);
   }
 
   @override
   void onError(DioException err, ErrorInterceptorHandler handler) {
-    developer.log(
-      '✗ ${err.response?.statusCode ?? 'UNKNOWN'} ${err.requestOptions.uri}: ${err.message}',
-      name: 'HTTP',
-      error: err,
-    );
+    if (kDebugMode) {
+      developer.log(
+        '✗ ${err.response?.statusCode ?? 'UNKNOWN'} ${_sanitizeUri(err.requestOptions.uri)}: ${err.message}',
+        name: 'HTTP',
+        error: err,
+      );
+    }
     handler.next(err);
   }
 }
