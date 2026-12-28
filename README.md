@@ -39,7 +39,7 @@ Após mudanças e limitações no antigo **TV Time**, surgiu a necessidade de um
 
 O **Safe Watch** resolve esse cenário combinando uma interface inspirada no TV Time com:
 - **Catálogo em tempo real via TMDB** (pôsteres, banners, temporadas, episódios, datas de estreia, trailers, elenco e provedores de streaming no Brasil);
-- **Aba de Leitura multi-fonte** para acompanhar e ler mangás, manhwas e manhuas em um leitor nativo Webtoon/Paginado;
+- **Aba de Leitura multi-fonte** para acompanhar e ler mangás e manhuas em um leitor nativo Webtoon/Paginado;
 - **Armazenamento pessoal gratuito** na pasta oculta `appDataFolder` do Google Drive de cada usuário (com modo visitante offline-first como alternativa);
 - **Segurança e integridade de dados**, evitando episódios fantasmas, perda de contagens de rewatch e sobrescrita acidental durante a sincronização.
 
